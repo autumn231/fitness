@@ -1,5 +1,7 @@
 package com.fitness.app.ui.feature
 
+import com.fitness.app.i18n.searchExercises
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,31 +64,27 @@ fun PickerScreen(
     onBack: () -> Unit,
     onOpenExercise: (String) -> Unit
 ) {
+    val catalogStatus = repo.catalogs.collectAsState().value[ExerciseRepository.Catalog.Exercises]
     val exercises = repo.all()
     var query by remember { mutableStateOf("") }
     // 仅看收藏
     var onlyFavorites by remember { mutableStateOf(false) }
     val planState = repo.observePlan(planId).collectAsStateWithLifecycle(initialValue = null)
-    val favoritesState = repo.observeFavorites().collectAsStateWithLifecycle(initialValue = emptyList())
     val existingIds = remember(planState.value) {
         planState.value?.items?.map { it.exerciseId }?.toSet() ?: emptySet()
     }
-    val favoriteIds = remember(favoritesState.value) {
-        favoritesState.value.map { it.exerciseId }.toSet()
-    }
     val scope = rememberCoroutineScope()
 
-    val results = remember(exercises.size, query, onlyFavorites, favoriteIds) {
-        val q = query.trim().lowercase()
-        var list = if (onlyFavorites) exercises.filter { it.id in favoriteIds } else exercises
-        if (q.isNotBlank()) {
-            list = list.filter { ex ->
-                ex.name.lowercase().contains(q) ||
-                        "${ex.equipment} ${ex.target} ${ex.body_part}".lowercase().contains(q) ||
-                        "${equipmentZh(ex.equipment)} ${bodyPartZh(ex.body_part)}".contains(q)
-            }
-        }
-        list
+    val favoriteRows by remember(repo) { repo.observeFavorites() }.collectAsState(initial = emptyList())
+    val recentRows by remember(repo) { repo.observeRecents() }.collectAsState(initial = emptyList())
+    var onlyRecent by remember { mutableStateOf(false) }
+    val ids = when {
+        onlyFavorites -> favoriteRows.map { it.exerciseId }.toSet()
+        onlyRecent -> recentRows.map { it.exerciseId }.toSet()
+        else -> null
+    }
+    val results = remember(query, ids, catalogStatus) {
+        searchExercises(exercises, query, ids = ids)
     }
 
     Scaffold(
@@ -115,34 +113,12 @@ fun PickerScreen(
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp)
             )
-            // 仅看收藏 筛选 Chip
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FilterChip(
-                    selected = onlyFavorites,
-                    onClick = { onlyFavorites = !onlyFavorites },
-                    label = { Text("仅看收藏") },
-                    leadingIcon = {
-                        if (onlyFavorites) {
-                            Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                )
-                Spacer(Modifier.width(8.dp))
-                if (onlyFavorites) {
-                    Text(
-                        text = "共 ${favoriteIds.size} 个收藏",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(selected = onlyFavorites, onClick = { onlyFavorites = !onlyFavorites; onlyRecent = false }, label = { Text("收藏") })
+                FilterChip(selected = onlyRecent, onClick = { onlyRecent = !onlyRecent; onlyFavorites = false }, label = { Text("最近") })
             }
             if (results.isEmpty()) {
-                val msg = if (onlyFavorites) "收藏夹为空" else "未找到相关动作"
+                val msg = when (catalogStatus) { ExerciseRepository.CatalogStatus.Loading -> "正在加载动作库…"; ExerciseRepository.CatalogStatus.Failed -> "动作库加载失败"; else -> "没有匹配的动作" }
                 Text(
                     text = msg,
                     style = MaterialTheme.typography.bodyMedium,

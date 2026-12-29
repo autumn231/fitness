@@ -204,6 +204,7 @@ fun SelectedDateCard(
     planName: String?,
     planItemCount: Int,
     finishedSummary: String?,
+    scheduleFinished: Boolean,
     onSetPlan: () -> Unit,
     onRemove: () -> Unit,
     onStartTraining: () -> Unit
@@ -233,6 +234,7 @@ fun SelectedDateCard(
                 )
                 Spacer(Modifier.height(8.dp))
             }
+            if (scheduleFinished) Text("✓ 已完成该安排", color = MaterialTheme.colorScheme.onPrimaryContainer)
             if (planName != null) {
                 Text(
                     text = "计划：$planName",
@@ -255,7 +257,7 @@ fun SelectedDateCard(
                         color = MaterialTheme.colorScheme.primary
                     ) {
                         Text(
-                            text = "去训练",
+                            text = if (date == LocalDate.now()) "去训练" else "今天照此训练",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onPrimary,
                             fontWeight = FontWeight.Bold,

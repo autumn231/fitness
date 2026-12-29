@@ -1,5 +1,6 @@
 package com.fitness.app.ui.feature
 
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.BookmarkRemove
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material3.AlertDialog
@@ -44,8 +46,10 @@ import kotlinx.coroutines.launch
 @Composable
 fun FavoritesScreen(
     repo: ExerciseRepository,
-    onNavigate: (String) -> Unit
+    onNavigate: (String) -> Unit,
+    onBack: () -> Unit
 ) {
+    val catalogStatus = repo.catalogs.collectAsState().value[ExerciseRepository.Catalog.Exercises]
     val favoritesState = repo.observeFavorites().collectAsStateWithLifecycle(initialValue = emptyList())
     val recentsState = repo.observeRecents(100).collectAsStateWithLifecycle(initialValue = emptyList())
     val favorites = favoritesState.value
@@ -64,6 +68,11 @@ fun FavoritesScreen(
         topBar = {
             TopAppBar(
                 title = { Text("收藏与历史", fontWeight = FontWeight.SemiBold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
                 actions = {
                     if (items.isNotEmpty()) {
                         IconButton(onClick = { showClearDialog = true }) {

@@ -1,5 +1,6 @@
 package com.fitness.app.ui.feature
 
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -70,6 +71,7 @@ fun ExerciseDetailScreen(
     exerciseId: String,
     onBack: () -> Unit
 ) {
+    val catalogStatus = repo.catalogs.collectAsState().value[ExerciseRepository.Catalog.Exercises]
     val exercise = repo.byId(exerciseId)
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -78,13 +80,25 @@ fun ExerciseDetailScreen(
         .collectAsStateWithLifecycle(initialValue = false)
     val isFav = isFavState.value
 
-    LaunchedEffect(exerciseId) {
+    LaunchedEffect(exercise?.id) {
         exercise?.let { repo.recordView(it.id) }
     }
 
     if (exercise == null) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("动作不存在")
+        Scaffold(topBar = {
+            TopAppBar(title = { Text("动作详情") }, navigationIcon = {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                }
+            })
+        }) { inner ->
+            Box(Modifier.fillMaxSize().padding(inner), contentAlignment = Alignment.Center) {
+                Text(when (catalogStatus) {
+                    ExerciseRepository.CatalogStatus.Loading, null -> "正在读取动作库…"
+                    ExerciseRepository.CatalogStatus.Failed -> "动作库读取失败，可在页面上方重试"
+                    ExerciseRepository.CatalogStatus.Ready -> "动作不存在"
+                })
+            }
         }
         return
     }

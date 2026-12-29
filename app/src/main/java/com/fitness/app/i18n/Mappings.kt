@@ -112,14 +112,45 @@ fun muscleZh(en: String): String = muscleMap[en] ?: en
  * 显示名 = "{器械中文}·{目标肌群中文}"
  * 例如：dumbbell + biceps -> "哑铃·肱二头肌"
  */
+private val actionWords = mapOf(
+    "squat" to "深蹲", "press" to "推举", "curl" to "弯举", "row" to "划船",
+    "deadlift" to "硬拉", "lunge" to "弓步", "plank" to "平板支撑",
+    "raise" to "抬举", "sit-up" to "仰卧起坐", "push-up" to "俯卧撑",
+    "pull-up" to "引体向上", "incline" to "上斜", "decline" to "下斜",
+    "seated" to "坐姿", "standing" to "站姿", "single" to "单侧",
+    "reverse" to "反向", "wide" to "宽距", "close" to "窄距"
+)
+
 fun Exercise.displayName(): String {
-    val eq = equipmentZh(equipment)
-    val tg = muscleZh(target)
-    return if (eq.isNotBlank() && tg.isNotBlank()) "$eq·$tg" else eq.ifBlank { tg }.ifBlank { name }
+    val translated = name.lowercase().split(Regex("[^a-z-]+")).mapNotNull(actionWords::get)
+    val prefix = listOf(equipmentZh(equipment), muscleZh(target)).filter { it.isNotBlank() }.joinToString("·")
+    val variant = translated.distinct().joinToString("")
+    return listOf(prefix, variant, name).filter { it.isNotBlank() }.joinToString(" · ")
 }
 
-/** 副标题：英文原名（用于区分重名动作） */
-fun Exercise.subtitle(): String = name
+fun Exercise.subtitle(): String = "${bodyPartZh(body_part)} · ${muscleZh(target)}"
+
+fun searchExercises(
+    exercises: List<Exercise>,
+    query: String,
+    bodyParts: Set<String> = emptySet(),
+    equipments: Set<String> = emptySet(),
+    targets: Set<String> = emptySet(),
+    ids: Set<String>? = null
+): List<Exercise> {
+    val words = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    return exercises.filter { exercise ->
+        (ids == null || exercise.id in ids) &&
+            (bodyParts.isEmpty() || exercise.body_part in bodyParts) &&
+            (equipments.isEmpty() || exercise.equipment in equipments) &&
+            (targets.isEmpty() || exercise.target in targets) &&
+            (words.isEmpty() || exercise.run {
+                val haystack = listOf(name, displayName(), body_part, equipment, target, muscle_group,
+                    bodyPartZh(body_part), equipmentZh(equipment), muscleZh(target)).joinToString(" ").lowercase()
+                words.all(haystack::contains)
+            })
+    }
+}
 
 /** 分类的维度项（带中文名与数量） */
 data class CategoryEntry(val keyEn: String, val nameZh: String, val count: Int)

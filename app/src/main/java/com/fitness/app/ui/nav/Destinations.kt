@@ -1,5 +1,7 @@
 package com.fitness.app.ui.nav
 
+import com.fitness.app.data.MealTarget
+import android.net.Uri
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocalDining
@@ -12,6 +14,9 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.ui.graphics.vector.ImageVector
+
+@kotlinx.serialization.Serializable
+data class ScheduledTraining(val planId: Long, val scheduleId: String)
 
 sealed class Destinations(val route: String) {
     object Home : Destinations("home")
@@ -49,7 +54,7 @@ sealed class Destinations(val route: String) {
     object FoodDetail : Destinations("food/{foodId}?date={date}&meal={meal}") {
         fun create(id: String, date: String = "", meal: String = ""): String {
             val base = "food/$id"
-            return if (date.isBlank() && meal.isBlank()) base else "$base?date=$date&meal=$meal"
+            return if (date.isBlank() && meal.isBlank()) base else "$base?date=$date&meal=${Uri.encode(meal)}"
         }
     }
 
@@ -60,8 +65,8 @@ sealed class Destinations(val route: String) {
     object Weight : Destinations("weight")
     object ProfileEdit : Destinations("profileEdit")
 
-    object FoodList : Destinations("foodList/{category}") {
-        fun create(category: String) = "foodList/$category"
+    object FoodList : Destinations("foodList/{category}?date={date}&meal={meal}") {
+        fun create(category: String, target: MealTarget) = "foodList/${Uri.encode(category)}${mealQuery(target)}"
     }
 
     object PlanTemplates : Destinations("planTemplates")
@@ -70,16 +75,20 @@ sealed class Destinations(val route: String) {
         fun create(id: String) = "planTemplate/$id"
     }
 
-    object Recipes : Destinations("recipes")
+    object Recipes : Destinations("recipes?date={date}&meal={meal}") {
+        fun create(target: MealTarget) = "recipes${mealQuery(target)}"
+    }
 
-    object RecipeDetail : Destinations("recipe/{recipeId}") {
-        fun create(id: String) = "recipe/$id"
+    object RecipeDetail : Destinations("recipe/{recipeId}?date={date}&meal={meal}") {
+        fun create(id: String, target: MealTarget? = null) = "recipe/$id${target?.let(::mealQuery).orEmpty()}"
     }
 
     object RecipeEditor : Destinations("recipeEditor/{recipeId}") {
         fun create(id: String) = "recipeEditor/$id"
     }
 }
+
+private fun mealQuery(target: MealTarget) = "?date=${target.date}&meal=${Uri.encode(target.meal)}"
 
 data class TabItem(
     val dest: Destinations,

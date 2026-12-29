@@ -1,5 +1,7 @@
 package com.fitness.app.ui.feature
 
+import com.fitness.app.data.FoodEntryKind
+import com.fitness.app.data.kind
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +35,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import com.fitness.app.ui.theme.BrandInk
+import com.fitness.app.ui.theme.Orange
+import com.fitness.app.ui.theme.Coral
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,23 +87,22 @@ fun DateSwitcher(
 /** 热量汇总卡：目标 / 摄入 / 缺口 + 三大营养累计（与今日页同口径）。 */
 @Composable
 fun CalorieSummaryCard(
-    tdee: Int,
-    intake: Double,
+    energy: com.fitness.app.data.DailyEnergySummary,
+    historical: Boolean,
     protein: Double,
     carbs: Double,
     fat: Double,
     dateLabel: String,
     onSetTdee: () -> Unit
 ) {
-    val gap = tdee - intake
+    val tdee = energy.target ?: 0
+    val intake = energy.intake
+    val gap = energy.balance
     val progress = if (tdee > 0) (intake / tdee).toFloat().coerceIn(0f, 1f) else 0f
     val tip = when {
-        tdee <= 0 -> "未设置每日目标，点击下方按钮设置"
-        gap >= 1000 -> "热量缺口过大，注意避免代谢下降"
-        gap >= 500 -> "适合减脂，建议保持"
-        gap >= 200 -> "温和减脂区间"
-        gap >= 0 -> "已接近持平"
-        else -> "摄入超出 ${(-gap).toInt()} kcal"
+        gap == null -> if (historical) "历史目标未知" else "未设置每日目标"
+        gap >= 0 -> "已记录摄入低于目标 ${gap.toInt()} kcal"
+        else -> "已记录摄入高于目标 ${(-gap).toInt()} kcal"
     }
 
     Box(
@@ -109,8 +113,7 @@ fun CalorieSummaryCard(
             .background(
                 Brush.linearGradient(
                     listOf(
-                        MaterialTheme.colorScheme.primary,
-                        MaterialTheme.colorScheme.secondary
+                        Orange, Coral
                     )
                 )
             )
@@ -128,7 +131,7 @@ fun CalorieSummaryCard(
             Text(
                 text = dateLabel,
                 style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.9f)
+                color = BrandInk
             )
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.Bottom) {
@@ -136,13 +139,13 @@ fun CalorieSummaryCard(
                     text = "${intake.toInt()}",
                     style = MaterialTheme.typography.displayMedium,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White
+                    color = BrandInk
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
                     text = "/ ${if (tdee > 0) tdee else "?"} kcal",
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color.White.copy(alpha = 0.85f),
+                    color = BrandInk,
                     modifier = Modifier.padding(bottom = 6.dp)
                 )
             }
@@ -153,7 +156,7 @@ fun CalorieSummaryCard(
                     .fillMaxWidth()
                     .height(6.dp)
                     .clip(CircleShape),
-                color = Color.White,
+                color = BrandInk,
                 trackColor = Color.White.copy(alpha = 0.25f),
             )
             Spacer(Modifier.height(12.dp))
@@ -161,7 +164,7 @@ fun CalorieSummaryCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                MetricColumn(label = "缺口", value = if (tdee > 0) "${gap.toInt()}" else "—")
+                MetricColumn(label = "余额", value = gap?.toInt()?.toString() ?: "—")
                 MetricColumn(label = "蛋白质", value = "${protein.toInt()}g")
                 MetricColumn(label = "碳水", value = "${carbs.toInt()}g")
                 MetricColumn(label = "脂肪", value = "${fat.toInt()}g")
@@ -172,9 +175,9 @@ fun CalorieSummaryCard(
                 color = Color.White.copy(alpha = 0.18f)
             ) {
                 Text(
-                    text = tip,
+                    text = "$tip · 训练估算 ${energy.workoutEstimate} kcal",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.White,
+                    color = BrandInk,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
             }
@@ -193,12 +196,12 @@ private fun MetricColumn(label: String, value: String) {
             text = value,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
-            color = Color.White
+            color = BrandInk
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.8f)
+            color = BrandInk
         )
     }
 }
@@ -345,9 +348,9 @@ fun FoodLogRow(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = if (log.amountGram > 0)
+                    text = if (log.kind == FoodEntryKind.CatalogFood)
                         "${log.amountGram.toInt()}g · 蛋白 ${log.protein.toInt()}g / 碳水 ${log.carbs.toInt()}g / 脂肪 ${log.fat.toInt()}g"
-                    else "快速添加",
+                    else "仅热量 · 蛋白／碳水／脂肪未记录",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

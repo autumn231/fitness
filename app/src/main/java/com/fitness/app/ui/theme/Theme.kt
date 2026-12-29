@@ -9,15 +9,15 @@ import androidx.compose.ui.graphics.Color
 import com.fitness.app.data.prefs.ThemeMode
 
 private val LightColors = lightColorScheme(
-    primary = Orange,
+    primary = OrangeAction,
     onPrimary = Color.White,
     primaryContainer = Color(0xFFFFDBCE),
     onPrimaryContainer = Color(0xFF3B0A00),
-    secondary = Coral,
+    secondary = CoralAction,
     onSecondary = Color.White,
     secondaryContainer = Color(0xFFFFD9DD),
     onSecondaryContainer = Color(0xFF400010),
-    tertiary = Teal,
+    tertiary = TealAction,
     onTertiary = Color.White,
     tertiaryContainer = Color(0xFFC4F1FB),
     onTertiaryContainer = Color(0xFF001F26),

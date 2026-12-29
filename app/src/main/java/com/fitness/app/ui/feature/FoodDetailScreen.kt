@@ -1,5 +1,13 @@
 package com.fitness.app.ui.feature
 
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.LaunchedEffect
+import com.fitness.app.data.MealTarget
+import androidx.compose.ui.text.input.ImeAction
+import com.fitness.app.data.RecordingNumber
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -59,36 +67,70 @@ import kotlinx.coroutines.launch
 fun FoodDetailScreen(
     repo: ExerciseRepository,
     foodId: String,
-    dateKey: String = "",
-    meal: String = "",
+    target: MealTarget?,
     onBack: () -> Unit
 ) {
-    val food = remember(foodId) { repo.foodById(foodId) }
+    val catalogStatus = repo.catalogs.collectAsState().value[ExerciseRepository.Catalog.Foods]
+    val food = remember(foodId, catalogStatus) { repo.foodById(foodId) }
     val scope = rememberCoroutineScope()
 
     // 记到哪天、哪一餐：从今日页/营养页带入，缺省为今天 + 按时间推断
-    val targetDate = dateKey.ifBlank { com.fitness.app.data.DateKeys.today() }
+    val targetDate = target?.date ?: com.fitness.app.data.DateKeys.today()
     var selectedMeal by remember {
-        mutableStateOf(meal.ifBlank { com.fitness.app.data.Meals.inferNow() })
+        mutableStateOf(target?.meal ?: com.fitness.app.data.Meals.inferNow())
     }
 
     // 输入克数，默认 100
     var amountText by remember { mutableStateOf("100") }
     val amount = remember(amountText) {
-        amountText.trim().toDoubleOrNull()?.takeIf { it > 0 } ?: 0.0
+        RecordingNumber.grams(amountText) ?: 0.0
     }
     val factor = amount / 100.0
 
-    var justAdded by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(foodId) {
+        diaryWrite(snackbar) {
+            val last = repo.lastFoodAmount(foodId)
+            if (last != null && amountText == "100") amountText = last.toString()
+        }
+    }
 
     if (food == null) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("食物不存在")
+        Scaffold(topBar = {
+            TopAppBar(title = { Text("食物详情") }, navigationIcon = {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                }
+            })
+        }) { inner ->
+            Box(Modifier.fillMaxSize().padding(inner), contentAlignment = Alignment.Center) {
+                Text(when (catalogStatus) {
+                    ExerciseRepository.CatalogStatus.Loading, null -> "正在读取食物库…"
+                    ExerciseRepository.CatalogStatus.Failed -> "食物库读取失败，可在页面上方重试"
+                    ExerciseRepository.CatalogStatus.Ready -> "食物不存在"
+                })
+            }
         }
         return
     }
 
+    val add: () -> Unit = {
+        if (!saving && amount > 0) {
+            saving = true
+            scope.launch {
+                try {
+                    diaryWrite(snackbar) {
+                        repo.addFoodLog(food, amount, MealTarget(targetDate, selectedMeal))
+                        onBack()
+                    }
+                } finally { saving = false }
+            }
+        }
+    }
+
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text("营养详情", fontWeight = FontWeight.SemiBold) },
@@ -133,10 +175,13 @@ fun FoodDetailScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = amountText,
-                            onValueChange = { s -> amountText = s.filter { it.isDigit() || it == '.' }.take(6) },
-                            label = { Text("克数 (g)") },
+                            isError = amountText.isNotBlank() && amount == 0.0,
+                            supportingText = { if (amountText.isNotBlank() && amount == 0.0) Text("请输入 0.1–5000 g") },
+                            keyboardActions = KeyboardActions(onDone = { add() }),
+                            onValueChange = { s -> amountText = s.take(24) },
+                            label = { Text("可食部重量（g）") },
                             singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f)
                         )
@@ -185,21 +230,13 @@ fun FoodDetailScreen(
                     }
                     Spacer(Modifier.height(14.dp))
                     Button(
-                        onClick = {
-                            if (amount > 0) {
-                                scope.launch {
-                                    repo.addFoodLog(food, amount, targetDate, selectedMeal)
-                                    justAdded = true
-                                    onBack()
-                                }
-                            }
-                        },
-                        enabled = amount > 0,
+                        onClick = add,
+                        enabled = amount > 0 && !saving,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
-                        Text("加入记录 · $selectedMeal")
+                        Text("加入 $targetDate · $selectedMeal")
                     }
                 }
             }

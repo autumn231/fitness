@@ -44,7 +44,8 @@ import kotlinx.coroutines.launch
 fun PlanEditorScreen(
     repo: ExerciseRepository,
     planId: Long,
-    onSaved: () -> Unit,
+    onSaved: (Long) -> Unit,
+    onDeleted: () -> Unit,
     onBack: () -> Unit
 ) {
     val isNew = planId == 0L
@@ -69,6 +70,30 @@ fun PlanEditorScreen(
         }
     }
 
+    var saving by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+
+    suspend fun save() {
+        if (saving) return
+        saving = true
+        failed = false
+        try {
+            val id = if (isNew) repo.createPlan(name.trim(), note.trim()) else {
+                val plan = existing ?: return
+                repo.updatePlan(plan.copy(name = name.trim(), note = note.trim()))
+                plan.id
+            }
+            onSaved(id)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            android.util.Log.e("PlanEditor", "Save failed", error)
+            failed = true
+        } finally {
+            saving = false
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -83,17 +108,10 @@ fun PlanEditorScreen(
                         onClick = {
                             if (name.isBlank()) return@IconButton
                             scope.launch {
-                                if (isNew) {
-                                    repo.createPlan(name.trim(), note.trim())
-                                } else {
-                                    existing?.let {
-                                        repo.updatePlan(it.copy(name = name.trim(), note = note.trim()))
-                                    }
-                                }
-                                onSaved()
+                                save()
                             }
                         },
-                        enabled = name.isNotBlank()
+                        enabled = !saving && name.isNotBlank() && (isNew || loadedExisting)
                     ) {
                         Icon(Icons.Filled.Check, contentDescription = "保存")
                     }
@@ -127,22 +145,16 @@ fun PlanEditorScreen(
                     .height(140.dp)
             )
 
+            if (failed) Text("计划保存失败，请重试", color = MaterialTheme.colorScheme.error)
             Spacer(Modifier.height(8.dp))
             Button(
                 onClick = {
                     if (name.isBlank()) return@Button
                     scope.launch {
-                        if (isNew) {
-                            repo.createPlan(name.trim(), note.trim())
-                        } else {
-                            existing?.let {
-                                repo.updatePlan(it.copy(name = name.trim(), note = note.trim()))
-                            }
-                        }
-                        onSaved()
+                        save()
                     }
                 },
-                enabled = name.isNotBlank(),
+                enabled = !saving && name.isNotBlank() && (isNew || loadedExisting),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(if (isNew) "创建计划" else "保存修改")
@@ -168,7 +180,7 @@ fun PlanEditorScreen(
                     showDeleteDialog = false
                     scope.launch {
                         repo.deletePlan(planId)
-                        onSaved()
+                        onDeleted()
                     }
                 }) { Text("删除", color = MaterialTheme.colorScheme.error) }
             },

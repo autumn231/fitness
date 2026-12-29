@@ -1,5 +1,8 @@
 package com.fitness.app.ui.feature
 
+import androidx.compose.material3.FilterChip
+import com.fitness.app.i18n.searchExercises
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -33,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.fitness.app.data.SetMode
 import com.fitness.app.data.ExerciseRepository
 import com.fitness.app.data.local.WorkoutSessionEntity
 import com.fitness.app.data.local.WorkoutSetEntity
@@ -82,7 +86,7 @@ fun SessionSummaryDialog(
                         )
                     } else {
                         TextButton(onClick = { showNameInput = true }) {
-                            Text("把这次训练存为计划模板")
+                            Text("存为新计划（仅保存已完成组）")
                         }
                     }
                 }
@@ -148,7 +152,7 @@ fun HistoryDetailDialog(
 ) {
     var sets by remember { mutableStateOf<List<WorkoutSetEntity>>(emptyList()) }
     LaunchedEffect(session.id) { sets = repo.sessionSets(session.id) }
-    val grouped = sets.groupBy { it.exerciseId }
+    val grouped = sets.groupBy { it.exerciseInstanceId }
         .entries.sortedBy { e -> e.value.minOf { it.sortOrder } }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -160,11 +164,12 @@ fun HistoryDetailDialog(
             ) {
                 Text(
                     text = "${session.dateKey} · 时长 ${formatClock(session.durationSec)} · 总容量 ${
-                        formatKg(sets.filter { it.done }.sumOf { it.weightKg * it.reps })
+                        formatKg(sets.filter { it.done && it.mode == SetMode.REPS.name }.sumOf { it.weightKg * it.reps })
                     } kg",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                session.records.lineSequence().filter { it.isNotBlank() }.forEach { Text(it) }
                 grouped.forEach { (_, exSets) ->
                     Column {
                         Text(
@@ -173,8 +178,10 @@ fun HistoryDetailDialog(
                             fontWeight = FontWeight.SemiBold
                         )
                         exSets.sortedBy { it.setIndex }.forEach { s ->
+                            val result = if (s.mode == SetMode.DURATION.name) "${s.durationSec} 秒"
+                                else "${formatKg(s.weightKg)} kg × ${s.reps} 次"
                             Text(
-                                text = "第 ${s.setIndex + 1} 组：${formatKg(s.weightKg)} kg × ${s.reps}${if (s.done) " ✓" else ""}",
+                                text = "第 ${s.setIndex + 1} 组：$result${if (s.done) " ✓" else ""}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -193,17 +200,22 @@ fun HistoryDetailDialog(
 fun ExercisePickerDialog(
     repo: ExerciseRepository,
     onDismiss: () -> Unit,
-    onPick: (String) -> Unit
+    onPick: (String, SetMode) -> Unit
 ) {
+    val catalogStatus = repo.catalogs.collectAsState().value[ExerciseRepository.Catalog.Exercises]
     var query by remember { mutableStateOf("") }
-    var addedNames by remember { mutableStateOf<List<String>>(emptyList()) }
-    val results = remember(query) {
-        val q = query.trim().lowercase()
-        val all = repo.all()
-        if (q.isBlank()) all.take(30)
-        else all.filter {
-            it.displayName().lowercase().contains(q) || it.name.lowercase().contains(q)
-        }.take(30)
+    var mode by remember { mutableStateOf(SetMode.REPS) }
+    val favoriteRows by remember(repo) { repo.observeFavorites() }.collectAsState(initial = emptyList())
+    val recentRows by remember(repo) { repo.observeRecents() }.collectAsState(initial = emptyList())
+    var onlyRecent by remember { mutableStateOf(false) }
+    var onlyFavorites by remember { mutableStateOf(false) }
+    val ids = when {
+        onlyFavorites -> favoriteRows.map { it.exerciseId }.toSet()
+        onlyRecent -> recentRows.map { it.exerciseId }.toSet()
+        else -> null
+    }
+    val results = remember(query, ids, catalogStatus) {
+        searchExercises(repo.all(), query, ids = ids)
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -219,15 +231,17 @@ fun ExercisePickerDialog(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
-                if (addedNames.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "已添加：${addedNames.joinToString("、")}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+            Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(selected = onlyFavorites, onClick = { onlyFavorites = !onlyFavorites; onlyRecent = false }, label = { Text("收藏") })
+                FilterChip(selected = onlyRecent, onClick = { onlyRecent = !onlyRecent; onlyFavorites = false }, label = { Text("最近") })
+            }
+                Row {
+                    SetMode.entries.forEach { option ->
+                        TextButton(onClick = { mode = option }) {
+                            Text((if (mode == option) "✓ " else "") + if (option == SetMode.REPS) "计次" else "计时")
+                        }
+                    }
                 }
-                Spacer(Modifier.height(8.dp))
                 LazyColumn(
                     modifier = Modifier.heightIn(max = 380.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -236,8 +250,7 @@ fun ExercisePickerDialog(
                         ExerciseCard(
                             exercise = ex,
                             onClick = {
-                                onPick(ex.id)
-                                addedNames = addedNames + ex.displayName()
+                                onPick(ex.id, mode)
                             }
                         )
                     }

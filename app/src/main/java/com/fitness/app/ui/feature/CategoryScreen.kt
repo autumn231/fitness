@@ -1,5 +1,6 @@
 package com.fitness.app.ui.feature
 
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -59,6 +60,7 @@ fun CategoryScreen(
     onNavigate: (String) -> Unit,
     onBack: () -> Unit = {}
 ) {
+    val catalogStatus = repo.catalogs.collectAsState().value[ExerciseRepository.Catalog.Exercises]
     val exercises = repo.all()
     var tabIndex by remember { mutableIntStateOf(0) }
     val tabs = CategoryTab.entries

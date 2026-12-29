@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -26,6 +27,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.text.input.ImeAction
+import com.fitness.app.data.RecordingNumber
+import com.fitness.app.data.SetField
+import com.fitness.app.data.SetMode
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +40,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -52,7 +61,9 @@ fun ExerciseSetCard(
     sets: List<WorkoutSetEntity>,
     previous: List<WorkoutSetEntity>,
     onOpenDetail: () -> Unit,
-    onUpdateSet: (WorkoutSetEntity) -> Unit,
+    onUpdateSet: (WorkoutSetEntity, SetField, String) -> Unit,
+    onTimer: (WorkoutSetEntity) -> Unit,
+    onDeleteDoneSet: (WorkoutSetEntity) -> Unit,
     onToggleDone: (WorkoutSetEntity) -> Unit,
     onAddSet: () -> Unit,
     onRemoveExercise: () -> Unit
@@ -106,7 +117,7 @@ fun ExerciseSetCard(
 
             Spacer(Modifier.height(10.dp))
             // 计时类动作（平板支撑等）：第二列记秒数而不是次数
-            val timed = sets.any { it.durationSec > 0 }
+            val timed = sets.firstOrNull()?.mode == SetMode.DURATION.name
             // 表头
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SetCellText("组", Modifier.width(28.dp))
@@ -116,18 +127,28 @@ fun ExerciseSetCard(
                 SetCellText(if (timed) "秒" else "次数", Modifier.weight(1f))
                 Spacer(Modifier.width(48.dp))
             }
-            sets.forEach { set ->
+            sets.forEach { set -> key(set.id) {
                 val prev = previous.getOrNull(set.setIndex) ?: previous.lastOrNull()
                 SetRow(
                     set = set,
-                    timed = timed,
+                    timed = set.mode == SetMode.DURATION.name,
                     previousText = prev?.let {
-                        if (it.durationSec > 0) "${it.durationSec}秒" else "${formatKg(it.weightKg)}×${it.reps}"
+                        if (it.mode == SetMode.DURATION.name) "${it.durationSec}秒" else "${formatKg(it.weightKg)}×${it.reps}"
                     } ?: "—",
                     onUpdate = onUpdateSet,
                     onToggleDone = { onToggleDone(set) }
                 )
-            }
+                if (set.mode == SetMode.DURATION.name || set.done) {
+                    Row {
+                        if (set.mode == SetMode.DURATION.name && !set.done) {
+                            TextButton(onClick = { onTimer(set) }) {
+                                Text(if (set.timerStartedAt == null) "开始计时" else "停止计时")
+                            }
+                        }
+                        if (set.done) TextButton(onClick = { onDeleteDoneSet(set) }) { Text("删除已完成组") }
+                    }
+                }
+            } }
             TextButton(onClick = onAddSet) {
                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
@@ -152,7 +173,7 @@ private fun SetRow(
     set: WorkoutSetEntity,
     timed: Boolean,
     previousText: String,
-    onUpdate: (WorkoutSetEntity) -> Unit,
+    onUpdate: (WorkoutSetEntity, SetField, String) -> Unit,
     onToggleDone: () -> Unit
 ) {
     var weightText by remember(set.id) {
@@ -160,6 +181,15 @@ private fun SetRow(
     }
     var repsText by remember(set.id) {
         mutableStateOf(if (timed) set.durationSec.toString() else set.reps.toString())
+    }
+    val focus = LocalFocusManager.current
+    val metric = if (timed) SetField.DURATION else SetField.REPS
+    var timerWasRunning by remember(set.id) { mutableStateOf(set.timerStartedAt != null) }
+    LaunchedEffect(set.timerStartedAt) {
+        if (timerWasRunning && set.timerStartedAt == null && timed) {
+            repsText = set.durationSec.toString()
+        }
+        timerWasRunning = set.timerStartedAt != null
     }
     Row(
         modifier = Modifier
@@ -182,11 +212,14 @@ private fun SetRow(
         OutlinedTextField(
             value = weightText,
             onValueChange = { s ->
-                weightText = s.filter { it.isDigit() || it == '.' }.take(6)
-                onUpdate(set.copy(weightKg = weightText.toDoubleOrNull() ?: 0.0))
+                weightText = s
+                onUpdate(set, SetField.WEIGHT, s)
             },
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+            keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Next) }),
+            isError = weightText.isNotBlank() && RecordingNumber.setValue(SetField.WEIGHT, weightText) == null,
+            enabled = !set.done,
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier.weight(1f)
         )
@@ -194,12 +227,14 @@ private fun SetRow(
         OutlinedTextField(
             value = repsText,
             onValueChange = { s ->
-                repsText = s.filter { it.isDigit() }.take(3)
-                val v = repsText.toIntOrNull() ?: 0
-                onUpdate(if (timed) set.copy(durationSec = v) else set.copy(reps = v))
+                repsText = s
+                onUpdate(set, metric, s)
             },
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+            isError = repsText.isNotBlank() && RecordingNumber.setValue(metric, repsText) == null,
+            enabled = !set.done && set.timerStartedAt == null,
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier.weight(1f)
         )
@@ -207,7 +242,7 @@ private fun SetRow(
             Icon(
                 imageVector = Icons.Filled.Check,
                 contentDescription = if (set.done) "取消完成" else "完成这组",
-                tint = if (set.done) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (set.done) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
                     .size(30.dp)
                     .clip(CircleShape)

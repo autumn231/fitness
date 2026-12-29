@@ -223,7 +223,7 @@ fun WeightScreen(
     }
 }
 
-/** 趋势结论卡（第 4 期）：近 90 天 vs 长期均值给方向结论，数据不足时显示空状态文案。 */
+/** 趋势结论卡（第 4 期）：近 90 天与此前 90 天均值给方向结论，数据不足时显示空状态文案。 */
 @Composable
 private fun WeightTrendConclusionCard(trend: TrendConclusion) {
     Card(
@@ -233,7 +233,7 @@ private fun WeightTrendConclusionCard(trend: TrendConclusion) {
     ) {
         Column(Modifier.padding(16.dp)) {
             Text(
-                "趋势结论 · 近 90 天 vs 长期",
+                "趋势结论 · 近 90 天与此前 90 天",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onPrimaryContainer
             )
@@ -258,17 +258,23 @@ private fun WeightTrendConclusionCard(trend: TrendConclusion) {
 private fun WeightTrendChart(entries: List<WeightLogEntity>, modifier: Modifier = Modifier) {
     val lineColor = MaterialTheme.colorScheme.primary
     val gridColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)
+    val dates = entries.mapNotNull { e -> com.fitness.app.data.DateKeys.parse(e.dateKey)?.let { it to e } }
+        .sortedBy { it.first }
+    if (dates.size < 2) return
+    val start = dates.first().first
+    val end = dates.last().first
+    val rows = dates.map { it.second }
+    Column {
     Canvas(modifier = modifier) {
-        if (entries.size < 2) return@Canvas
-        val minKg = entries.minOf { it.weightKg }
-        val maxKg = entries.maxOf { it.weightKg }
+        if (rows.size < 2) return@Canvas
+        val minKg = rows.minOf { it.weightKg }
+        val maxKg = rows.maxOf { it.weightKg }
         val span = (maxKg - minKg).coerceAtLeast(1.0)
         val padY = size.height * 0.12f
-        val stepX = size.width / (entries.size - 1)
         fun point(i: Int): Offset {
-            val frac = ((entries[i].weightKg - minKg) / span).toFloat()
+            val frac = ((rows[i].weightKg - minKg) / span).toFloat()
             return Offset(
-                x = stepX * i,
+                x = size.width * com.fitness.app.data.dateFraction(dates[i].first, start, end),
                 y = size.height - padY - frac * (size.height - 2 * padY)
             )
         }
@@ -276,13 +282,18 @@ private fun WeightTrendChart(entries: List<WeightLogEntity>, modifier: Modifier 
         drawLine(gridColor, Offset(0f, padY), Offset(size.width, padY), strokeWidth = 1f)
         drawLine(gridColor, Offset(0f, size.height - padY), Offset(size.width, size.height - padY), strokeWidth = 1f)
         val path = Path()
-        entries.indices.forEach { i ->
+        rows.indices.forEach { i ->
             val p = point(i)
             if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
         }
         drawPath(path, color = lineColor, style = Stroke(width = 3f, cap = StrokeCap.Round))
-        entries.indices.forEach { i ->
+        rows.indices.forEach { i ->
             drawCircle(color = lineColor, radius = 4f, center = point(i))
         }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(start.toString(), style = MaterialTheme.typography.labelSmall)
+        Text(end.toString(), style = MaterialTheme.typography.labelSmall)
+    }
     }
 }

@@ -53,7 +53,7 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun CalendarScreen(
     repo: ExerciseRepository,
-    onNavigate: (String) -> Unit,
+    onStartTraining: (com.fitness.app.ui.nav.ScheduledTraining) -> Unit,
     onBack: (() -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
@@ -76,6 +76,10 @@ fun CalendarScreen(
     // 选中某天时，若该天已有安排则展示计划名
     val selectedDateKey = selectedDate?.format(DateTimeFormatter.ISO_DATE)
     val selectedEntry = calendarPlans.firstOrNull { it.dateKey == selectedDateKey }
+    val selectedScheduleId = selectedEntry?.let { "${it.dateKey}:${it.createdAt}" }
+    val scheduleFinished = selectedScheduleId != null && sessionsState.value.any {
+        it.endedAt != null && it.scheduleId == selectedScheduleId
+    }
     val selectedPlan = plans.firstOrNull { it.plan.id == selectedEntry?.planId }
 
     Scaffold(
@@ -140,11 +144,10 @@ fun CalendarScreen(
                                 repo.removeCalendarPlan(selectedDateKey!!)
                             }
                         },
+                        scheduleFinished = scheduleFinished,
                         onStartTraining = {
-                            selectedPlan?.let { pw ->
-                                // 把当天安排的固定计划带到训练页，避免用户进去还要手动再选一遍
-                                repo.requestPlan(pw.plan.id)
-                                onNavigate(Destinations.Training.route)
+                            if (selectedPlan != null && selectedScheduleId != null) {
+                                onStartTraining(com.fitness.app.ui.nav.ScheduledTraining(selectedPlan.plan.id, selectedScheduleId))
                             }
                         }
                     )

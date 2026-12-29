@@ -1,5 +1,6 @@
 package com.fitness.app.ui.feature
 
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -50,6 +51,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fitness.app.data.ExerciseRepository
+import com.fitness.app.data.MealTarget
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.SnackbarResult
+import java.util.UUID
 import com.fitness.app.data.local.MealTemplateWithItems
 import com.fitness.app.data.model.Food
 import com.fitness.app.data.model.Recipe
@@ -71,13 +77,13 @@ fun AddFoodScreen(
     meal: String,
     onBack: () -> Unit
 ) {
+    val catalogStatus = repo.catalogs.collectAsState().value[ExerciseRepository.Catalog.Foods]
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
 
     var query by rememberSaveable { mutableStateOf("") }
     var results by remember { mutableStateOf<List<Food>>(emptyList()) }
-    LaunchedEffect(query) {
+    LaunchedEffect(query, catalogStatus) {
         results = if (query.isBlank()) emptyList() else repo.searchFoods(query, limit = 50)
     }
 
@@ -85,7 +91,7 @@ fun AddFoodScreen(
     var recentFoods by remember { mutableStateOf<List<Pair<Food, Double>>>(emptyList()) }
     var frequentFoods by remember { mutableStateOf<List<Pair<Food, Double>>>(emptyList()) }
     var reloadTick by remember { mutableStateOf(0) }
-    LaunchedEffect(reloadTick) {
+    LaunchedEffect(reloadTick, catalogStatus) {
         val entries = repo.recentFoodEntries()
             .filter { it.foodId != ExerciseRepository.QUICK_ADD_FOOD_ID }
         recentFoods = entries
@@ -106,7 +112,32 @@ fun AddFoodScreen(
     val recipes by repo.observeAllRecipes()
         .collectAsStateWithLifecycle(initialValue = repo.recipes())
 
+    val target = remember(dateKey, meal) { MealTarget(dateKey, meal) }
+    var selectedFood by remember { mutableStateOf<Food?>(null) }
     var dialogFood by remember { mutableStateOf<Pair<Food, Double>?>(null) }
+    LaunchedEffect(selectedFood) {
+        selectedFood?.let { food ->
+            val grams = try {
+                repo.lastFoodAmount(food.id) ?: 100.0
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.e("AddFood", "Could not read last amount", error)
+                selectedFood = null
+                snackbar.showSnackbar("读取上次用量失败，请重试")
+                return@LaunchedEffect
+            }
+            dialogFood = food to grams
+            selectedFood = null
+        }
+    }
+    var pending by remember { mutableStateOf<MealAddition?>(null) }
+    var submitting by remember { mutableStateOf(false) }
+    val q = query.trim()
+    val shownTemplates = templates.filter { it.template.name.contains(q, ignoreCase = true) }
+    val shownRecipes = recipes.filter {
+        it.title.contains(q, true) || it.category.contains(q, true) || it.tags.any { tag -> tag.contains(q, true) }
+    }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -145,120 +176,137 @@ fun AddFoodScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 8.dp),
-                    placeholder = { Text("搜索食物，如：包子、鸡胸肉…") },
+                    placeholder = { Text("搜索食物、食谱、常用餐") },
                     leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp)
                 )
             }
 
-            if (query.isNotBlank()) {
-                if (results.isEmpty()) {
-                    item {
-                        EmptyState(
-                            icon = Icons.Outlined.RestaurantMenu,
-                            title = "未找到相关食物",
-                            subtitle = "试试更通用的名称"
-                        )
-                    }
-                } else {
-                    items(results, key = { it.id }) { food ->
-                        FoodCard(
-                            food = food,
-                            onClick = { dialogFood = food to 100.0 },
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            } else {
-                if (templates.isNotEmpty()) {
-                    item { SectionHeader(title = "常用餐") }
-                    items(templates, key = { it.template.id }) { t ->
-                        MealTemplateRow(
-                            template = t,
-                            onApply = {
-                                scope.launch {
-                                    repo.applyMealTemplate(t, dateKey, meal)
-                                    Toast.makeText(context, "已把「${t.template.name}」加入$meal", Toast.LENGTH_SHORT).show()
-                                    onBack()
-                                }
-                            },
-                            onDelete = {
-                                scope.launch { repo.deleteMealTemplate(t.template.id) }
-                            },
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-
-                if (recipes.isNotEmpty()) {
-                    item { SectionHeader(title = "食谱") }
-                    items(recipes, key = { "recipe_" + it.id }) { recipe ->
-                        RecipePickRow(
-                            repo = repo,
-                            recipe = recipe,
-                            onApply = {
-                                scope.launch {
-                                    repo.addRecipeToDate(recipe, 1.0, dateKey, meal)
-                                    Toast.makeText(context, "已把「${recipe.title}」加入$meal", Toast.LENGTH_SHORT).show()
-                                    onBack()
-                                }
-                            },
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-
+            if (q.isBlank()) {
                 if (recentFoods.isNotEmpty()) {
                     item { SectionHeader(title = "最近吃过") }
                     items(recentFoods, key = { "r_" + it.first.id }) { (food, grams) ->
                         RecentFoodRow(
                             food = food,
                             lastGrams = grams,
-                            onClick = { dialogFood = food to grams },
+                            onClick = { selectedFood = food },
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                         )
                     }
                 }
 
                 if (frequentFoods.isNotEmpty()) {
-                    item { SectionHeader(title = "最常吃") }
+                    item { SectionHeader(title = "最常吃 · 近 300 条记录") }
                     items(frequentFoods, key = { "f_" + it.first.id }) { (food, grams) ->
                         RecentFoodRow(
                             food = food,
                             lastGrams = grams,
-                            onClick = { dialogFood = food to grams },
+                            onClick = { selectedFood = food },
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                         )
                     }
                 }
 
-                if (templates.isEmpty() && recipes.isEmpty() &&
-                    recentFoods.isEmpty() && frequentFoods.isEmpty()
-                ) {
-                    item {
-                        EmptyState(
-                            icon = Icons.Outlined.RestaurantMenu,
-                            title = "还没有记录历史",
-                            subtitle = "先用上方搜索添加几次，之后这里会自动出现你常吃的食物"
-                        )
-                    }
+            }
+            if (shownTemplates.isNotEmpty()) {
+                item { SectionHeader(title = "常用餐") }
+                items(shownTemplates, key = { "template_${it.template.id}" }) { template ->
+                    MealTemplateRow(
+                        template = template,
+                        onApply = {
+                            pending = MealAddition(template.template.name, "按常用餐保存的克数追加", UUID.randomUUID().toString()) {
+                                repo.applyMealTemplate(template, target, it)
+                            }
+                        },
+                        onDelete = {
+                            scope.launch {
+                                repo.deleteMealTemplate(template.template.id)
+                                if (snackbar.showSnackbar("已删除常用餐", "撤销") == SnackbarResult.ActionPerformed) {
+                                    repo.restoreMealTemplate(template)
+                                }
+                            }
+                        },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
                 }
             }
+            if (shownRecipes.isNotEmpty()) {
+                item { SectionHeader(title = "食谱") }
+                items(shownRecipes, key = { "recipe_" + it.id }) { recipe ->
+                    RecipePickRow(repo, recipe, onApply = {
+                        pending = MealAddition(recipe.title, "按食谱的 1 份追加", UUID.randomUUID().toString()) {
+                            repo.addRecipeToDate(recipe, 1.0, target, it)
+                        }
+                    }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                }
+            }
+            if (q.isNotBlank() && results.isNotEmpty()) {
+                item { SectionHeader(title = "食物") }
+                items(results, key = { "food_${it.id}" }) { food ->
+                    FoodCard(food, onClick = { selectedFood = food },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                }
+            } else if (q.isNotBlank() && shownTemplates.isEmpty() && shownRecipes.isEmpty()) {
+                item { EmptyState(title = "未找到食物、食谱或常用餐", subtitle = "试试其他关键词") }
+            }
+
         }
+    }
+
+    pending?.let { addition ->
+        AlertDialog(
+            onDismissRequest = { if (!submitting) pending = null },
+            title = { Text("追加 ${addition.name}？") },
+            text = { Text("$dateKey $meal · ${addition.description}。这餐的已有记录会保留。") },
+            dismissButton = { TextButton(onClick = { pending = null }, enabled = !submitting) { Text("取消") } },
+            confirmButton = {
+                TextButton(enabled = !submitting, onClick = {
+                    if (!submitting) {
+                        submitting = true
+                        scope.launch {
+                            try {
+                                val count = addition.write(addition.id)
+                                pending = null
+                                reloadTick++
+                                if (snackbar.showSnackbar("已追加 $count 条记录", "撤销") == SnackbarResult.ActionPerformed) {
+                                    repo.undoMealBatch(addition.id)
+                                    reloadTick++
+                                }
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (error: IllegalArgumentException) {
+                                snackbar.showSnackbar(error.message ?: "请检查食材和份量")
+                            } catch (error: Exception) {
+                                android.util.Log.e("AddFood", "Meal write failed", error)
+                                snackbar.showSnackbar("追加失败，请重试")
+                            } finally {
+                                submitting = false
+                            }
+                        }
+                    }
+                }) { Text("确认追加") }
+            }
+        )
     }
 
     dialogFood?.let { (food, grams) ->
         AddFoodDialog(
             food = food,
             initialGrams = grams,
-            onDismiss = { dialogFood = null },
+            onDismiss = { if (!submitting) dialogFood = null },
             onConfirm = { g ->
-                scope.launch {
-                    repo.addFoodLog(food, g, dateKey, meal)
-                    dialogFood = null
-                    reloadTick++
-                    snackbar.showSnackbar("已加入 ${food.name} ${g.toInt()}g")
+                if (!submitting) {
+                    submitting = true
+                    scope.launch {
+                        try {
+                            diaryWrite(snackbar) {
+                                repo.addFoodLog(food, g, MealTarget(dateKey, meal))
+                                dialogFood = null
+                                reloadTick++
+                            }
+                        } finally { submitting = false }
+                    }
                 }
             }
         )
@@ -405,3 +453,10 @@ private fun RecipePickRow(
         }
     }
 }
+
+private data class MealAddition(
+    val name: String,
+    val description: String,
+    val id: String,
+    val write: suspend (String) -> Int
+)

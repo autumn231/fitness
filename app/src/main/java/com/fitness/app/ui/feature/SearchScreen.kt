@@ -1,5 +1,7 @@
 package com.fitness.app.ui.feature
 
+import com.fitness.app.i18n.searchExercises
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -64,6 +66,7 @@ fun SearchScreen(
     onBack: (() -> Unit)? = null,
     onNavigate: (String) -> Unit
 ) {
+    val catalogStatus = repo.catalogs.collectAsState().value[ExerciseRepository.Catalog.Exercises]
     val exercises = repo.all()
     var query by rememberSaveable { mutableStateOf("") }
     var selectedBodyParts by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(emptySet()) }
@@ -75,22 +78,17 @@ fun SearchScreen(
     val allEquipments = remember(exercises.size) { exercises.map { it.equipment }.distinct().sorted() }
     val allTargets = remember(exercises.size) { exercises.map { it.target }.distinct().sorted() }
 
-    val results = remember(
-        exercises.size, query, selectedBodyParts, selectedEquipments, selectedTargets
-    ) {
-        val q = query.trim().lowercase()
-        exercises.filter { ex ->
-            val matchQ = q.isBlank() || run {
-                val name = ex.name.lowercase()
-                val disp = "${ex.equipment} ${ex.target} ${ex.body_part} ${ex.muscle_group}".lowercase()
-                val zh = "${equipmentZh(ex.equipment)} ${muscleZh(ex.target)} ${bodyPartZh(ex.body_part)}".lowercase()
-                name.contains(q) || disp.contains(q) || zh.contains(q)
-            }
-            val matchBp = selectedBodyParts.isEmpty() || ex.body_part in selectedBodyParts
-            val matchEq = selectedEquipments.isEmpty() || ex.equipment in selectedEquipments
-            val matchTg = selectedTargets.isEmpty() || ex.target in selectedTargets
-            matchQ && matchBp && matchEq && matchTg
-        }
+    val favoriteRows by remember(repo) { repo.observeFavorites() }.collectAsState(initial = emptyList())
+    val recentRows by remember(repo) { repo.observeRecents() }.collectAsState(initial = emptyList())
+    var onlyRecent by remember { mutableStateOf(false) }
+    var onlyFavorites by remember { mutableStateOf(false) }
+    val ids = when {
+        onlyFavorites -> favoriteRows.map { it.exerciseId }.toSet()
+        onlyRecent -> recentRows.map { it.exerciseId }.toSet()
+        else -> null
+    }
+    val results = remember(query, ids, catalogStatus, selectedBodyParts, selectedEquipments, selectedTargets) {
+        searchExercises(exercises, query, selectedBodyParts, selectedEquipments, selectedTargets, ids)
     }
 
     val filterCount = selectedBodyParts.size + selectedEquipments.size + selectedTargets.size
@@ -142,8 +140,12 @@ fun SearchScreen(
                 shape = RoundedCornerShape(14.dp)
             )
 
+            Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(selected = onlyFavorites, onClick = { onlyFavorites = !onlyFavorites; onlyRecent = false }, label = { Text("收藏") })
+                FilterChip(selected = onlyRecent, onClick = { onlyRecent = !onlyRecent; onlyFavorites = false }, label = { Text("最近") })
+            }
             if (results.isEmpty()) {
-                EmptyState(title = "未找到相关动作", subtitle = "试试其他关键词或筛选条件")
+                EmptyState(title = when (catalogStatus) { ExerciseRepository.CatalogStatus.Loading -> "正在加载动作库…"; ExerciseRepository.CatalogStatus.Failed -> "动作库加载失败"; else -> "未找到相关动作" }, subtitle = "试试其他关键词或筛选条件")
             } else {
                 Text(
                     text = "找到 ${results.size} 个动作",

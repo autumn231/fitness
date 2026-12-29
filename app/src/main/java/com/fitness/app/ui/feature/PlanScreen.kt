@@ -17,11 +17,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -45,14 +47,20 @@ import com.fitness.app.ui.theme.CardShape
 @Composable
 fun PlanScreen(
     repo: ExerciseRepository,
-    onNavigate: (String) -> Unit
+    onNavigate: (String) -> Unit,
+    onBack: () -> Unit
 ) {
     val plansState = repo.observePlans().collectAsStateWithLifecycle(initialValue = emptyList())
     val plans = plansState.value
 
     Scaffold(
         topBar = {
-            TopAppBar(title = { Text("训练计划", fontWeight = FontWeight.SemiBold) })
+            TopAppBar(title = { Text("训练计划", fontWeight = FontWeight.SemiBold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                })
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(

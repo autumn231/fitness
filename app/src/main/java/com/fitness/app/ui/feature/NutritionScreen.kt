@@ -1,5 +1,11 @@
 package com.fitness.app.ui.feature
 
+import com.fitness.app.data.MealTarget
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarHost
+import com.fitness.app.data.FoodEntryKind
+import com.fitness.app.data.kind
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -78,6 +84,8 @@ fun NutritionScreen(
     repo: ExerciseRepository,
     onNavigate: (String) -> Unit
 ) {
+    val catalogStatus = repo.catalogs.collectAsState().value[ExerciseRepository.Catalog.Foods]
+    val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
     // 查看日期：默认今天，可前后翻看/补记；停在"今天"时跨天自动跟随
@@ -100,12 +108,13 @@ fun NutritionScreen(
     val tdeeOverride by repo.settings.tdee.collectAsStateWithLifecycle(initialValue = 0)
     val profile by repo.observeProfile().collectAsStateWithLifecycle(initialValue = null)
     val latestWeight by repo.observeLatestWeight().collectAsStateWithLifecycle(initialValue = null)
-    val budget = effectiveTdee(tdeeOverride, profile, latestWeight?.weightKg)
+    val diaryFlow = remember(repo, dateKey) { repo.observeDayDiary(dateKey) }
+    val diary by diaryFlow.collectAsStateWithLifecycle(initialValue = null)
+    val day = diary?.takeIf { it.date == dateKey }
+    val logs = day?.logs.orEmpty()
+    val target = com.fitness.app.data.MealTarget(dateKey, Meals.inferNow())
 
-    val logs by repo.observeFoodLogs(dateKey)
-        .collectAsStateWithLifecycle(initialValue = emptyList())
-
-    val allFoods = remember { repo.allFoods() }
+    val allFoods = remember(catalogStatus) { repo.allFoods() }
     val categories = remember(allFoods.size) { repo.foodCategories() }
 
     val totalEnergy = logs.sumOf { it.energy }
@@ -123,7 +132,7 @@ fun NutritionScreen(
     val listState = rememberLazyListState()
 
     var showTdeeDialog by remember { mutableStateOf(false) }
-    var showClearDialog by remember { mutableStateOf(false) }
+    var clearTarget by remember { mutableStateOf<Pair<String, String?>?>(null) }
     var editLog by remember { mutableStateOf<FoodLogEntity?>(null) }
 
     LazyColumn(
@@ -224,7 +233,7 @@ fun NutritionScreen(
                 }
                 Spacer(Modifier.width(8.dp))
                 FilledTonalButton(
-                    onClick = { onNavigate(Destinations.Recipes.route) },
+                    onClick = { onNavigate(Destinations.Recipes.create(target)) },
                     modifier = Modifier.height(48.dp)
                 ) {
                     Text("食谱")
@@ -288,9 +297,10 @@ fun NutritionScreen(
             }
 
             item {
-                CalorieSummaryCard(
-                    tdee = budget,
-                    intake = totalEnergy,
+                if (day == null) Text("正在读取饮食记录…", modifier = Modifier.padding(16.dp))
+                else CalorieSummaryCard(
+                    energy = day.energy,
+                    historical = !isToday,
                     protein = totalProtein,
                     carbs = totalCarbs,
                     fat = totalFat,
@@ -315,7 +325,7 @@ fun NutritionScreen(
                         CategoryPill(
                             name = cat,
                             count = count,
-                            onClick = { onNavigate(Destinations.FoodList.create(cat)) }
+                            onClick = { onNavigate(Destinations.FoodList.create(cat, target)) }
                         )
                     }
                 }
@@ -336,7 +346,7 @@ fun NutritionScreen(
                         fontWeight = FontWeight.Bold
                     )
                     if (logs.isNotEmpty()) {
-                        TextButton(onClick = { showClearDialog = true }) {
+                        TextButton(onClick = { clearTarget = dateKey to null }) {
                             Text("清空", color = MaterialTheme.colorScheme.error)
                         }
                     }
@@ -367,18 +377,22 @@ fun NutritionScreen(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "${mealLogs.sumOf { it.energy }.toInt()} kcal",
+                                    text = "${mealLogs.sumOf { it.energy }.toInt()} kcal" +
+                                        if (mealLogs.any { it.kind == FoodEntryKind.EnergyOnly }) " · 含仅热量" else "",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                        }
+                        item(key = "clear_$meal") {
+                            TextButton(onClick = { clearTarget = dateKey to meal }) { Text("清空$meal") }
                         }
                         items(mealLogs, key = { it.id }) { log ->
                             FoodLogRow(
                                 log = log,
                                 onClick = { editLog = log },
                                 onDelete = {
-                                    scope.launch { repo.removeFoodLog(log.id) }
+                                    scope.launch { deleteDiaryLog(repo, log, snackbar) }
                                 },
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                             )
@@ -408,31 +422,26 @@ fun NutritionScreen(
     }
 
     editLog?.let { log ->
-        EditGramsDialog(
-            log = log,
-            onDismiss = { editLog = null },
-            onConfirm = { grams ->
-                scope.launch {
-                    repo.updateFoodLogAmount(log, grams)
-                    editLog = null
-                }
-            }
-        )
+        DiaryEditDialog(repo, log, snackbar) { editLog = null }
     }
 
-    if (showClearDialog) {
+    clearTarget?.let { (date, meal) ->
         AlertDialog(
-            onDismissRequest = { showClearDialog = false },
-            title = { Text("清空当天记录？") },
-            text = { Text("此操作将移除这一天的全部食物记录，无法撤销。") },
+            onDismissRequest = { clearTarget = null },
+            title = { Text(if (meal == null) "清空当天记录？" else "清空$meal？") },
+            text = { Text("将移除 $date ${meal ?: "全天"}的全部饮食记录，无法撤销。") },
             confirmButton = {
                 TextButton(onClick = {
-                    scope.launch { repo.clearFoodLogs(dateKey) }
-                    showClearDialog = false
+                    scope.launch {
+                        diaryWrite(snackbar) {
+                            if (meal == null) repo.clearFoodLogs(date) else repo.clearMeal(MealTarget(date, meal))
+                        }
+                    }
+                    clearTarget = null
                 }) { Text("清空", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
-                TextButton(onClick = { showClearDialog = false }) { Text("取消") }
+                TextButton(onClick = { clearTarget = null }) { Text("取消") }
             }
         )
     }

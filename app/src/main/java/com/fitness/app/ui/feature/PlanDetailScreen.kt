@@ -1,5 +1,6 @@
 package com.fitness.app.ui.feature
 
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +34,14 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.text.input.ImeAction
+import com.fitness.app.data.RecordingNumber
+import com.fitness.app.data.local.PlanWithItems
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -68,11 +77,18 @@ fun PlanDetailScreen(
     onPick: () -> Unit,
     onOpenExercise: (String) -> Unit
 ) {
-    val planState = repo.observePlan(planId).collectAsStateWithLifecycle(initialValue = null)
-    val pw = planState.value
+    val catalogStatus = repo.catalogs.collectAsState().value[ExerciseRepository.Catalog.Exercises]
+    var pw by remember(planId) { mutableStateOf<PlanWithItems?>(null) }
+    var loaded by remember(planId) { mutableStateOf(false) }
+    LaunchedEffect(repo, planId) {
+        repo.observePlan(planId).collect { pw = it; loaded = true }
+    }
+    val plan = pw
+    val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text(pw?.plan?.name ?: "训练计划", fontWeight = FontWeight.SemiBold) },
@@ -82,14 +98,14 @@ fun PlanDetailScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onEdit) {
+                    IconButton(onClick = onEdit, enabled = plan != null) {
                         Icon(Icons.Filled.Edit, contentDescription = "编辑")
                     }
                 }
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            if (plan != null) ExtendedFloatingActionButton(
                 onClick = onPick,
                 icon = { Icon(Icons.Filled.Add, contentDescription = null) },
                 text = { Text("添加动作") }
@@ -97,12 +113,12 @@ fun PlanDetailScreen(
         }
     ) { inner ->
         when {
-            pw == null -> {
+            plan == null -> {
                 Box(Modifier.fillMaxSize().padding(inner), contentAlignment = Alignment.Center) {
-                    Text("加载中…")
+                    Text(if (loaded) "计划不存在或已删除" else "加载中…")
                 }
             }
-            pw.items.isEmpty() -> {
+            plan.items.isEmpty() -> {
                 EmptyState(
                     icon = Icons.Outlined.FitnessCenter,
                     title = "计划还没有动作",
@@ -118,7 +134,7 @@ fun PlanDetailScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (pw.plan.note.isNotBlank()) {
+                    if (plan.plan.note.isNotBlank()) {
                         item {
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
@@ -126,14 +142,14 @@ fun PlanDetailScreen(
                                 color = MaterialTheme.colorScheme.surfaceVariant
                             ) {
                                 Text(
-                                    text = pw.plan.note,
+                                    text = plan.plan.note,
                                     style = MaterialTheme.typography.bodyMedium,
                                     modifier = Modifier.padding(14.dp)
                                 )
                             }
                         }
                     }
-                    items(pw.items, key = { it.id }) { item ->
+                    items(plan.items, key = { it.id }) { item ->
                         val ex = repo.byId(item.exerciseId)
                         PlanItemRow(
                             item = item,
@@ -142,16 +158,21 @@ fun PlanDetailScreen(
                             imagePath = ex?.image ?: "",
                             onClick = { ex?.let { onOpenExercise(it.id) } },
                             onDelete = {
-                                scope.launch { repo.deleteItem(item.id) }
+                                scope.launch {
+                                    repo.deleteItem(item.id)
+                                    if (snackbar.showSnackbar("已移除计划动作", "撤销") == SnackbarResult.ActionPerformed) {
+                                        repo.restorePlanItem(item)
+                                    }
+                                }
                             },
                             onUpdateSets = { newSets ->
                                 scope.launch {
-                                    repo.updateItem(item.copy(sets = newSets.coerceAtLeast(1)))
+                                    repo.updateItemSets(item.id, newSets)
                                 }
                             },
                             onUpdateReps = { newReps ->
                                 scope.launch {
-                                    repo.updateItem(item.copy(reps = newReps))
+                                    repo.updateItemTarget(item.id, newReps)
                                 }
                             }
                         )
@@ -173,8 +194,10 @@ private fun PlanItemRow(
     onUpdateSets: (Int) -> Unit,
     onUpdateReps: (String) -> Unit
 ) {
-    var setsText by remember(item.id, item.sets) { mutableStateOf(item.sets.toString()) }
-    var repsText by remember(item.id, item.reps) { mutableStateOf(item.reps) }
+    var setsText by remember(item.id) { mutableStateOf(item.sets.toString()) }
+    val oldSeconds = ExerciseRepository.parseDurationSec(item.reps)
+    var timed by remember(item.id) { mutableStateOf(oldSeconds > 0) }
+    var repsText by remember(item.id) { mutableStateOf(if (oldSeconds > 0) oldSeconds.toString() else item.reps) }
 
     Surface(
         modifier = Modifier
@@ -227,6 +250,11 @@ private fun PlanItemRow(
                     )
                 }
             }
+            TextButton(onClick = {
+                timed = !timed
+                RecordingNumber.integer(repsText, 1, if (timed) 3600 else 999)
+                    ?.let { onUpdateReps(if (timed) "${it}s" else it.toString()) }
+            }) { Text(if (timed) "计时 · 切换到计次" else "计次 · 切换到计时") }
             Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -236,21 +264,25 @@ private fun PlanItemRow(
                 OutlinedTextField(
                     value = setsText,
                     onValueChange = { v ->
-                        setsText = v.filter { it.isDigit() }
-                        setsText.toIntOrNull()?.let(onUpdateSets)
+                        setsText = v.take(16)
+                        RecordingNumber.integer(setsText, 1, 30)?.let(onUpdateSets)
                     },
-                    label = { Text("组数") },
+                    label = { Text("组数（1–30）") },
+                    isError = setsText.isNotBlank() && RecordingNumber.integer(setsText, 1, 30) == null,
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
                     modifier = Modifier.weight(1f)
                 )
                 OutlinedTextField(
                     value = repsText,
                     onValueChange = { v ->
-                        repsText = v
-                        onUpdateReps(v)
+                        repsText = v.take(16)
+                        RecordingNumber.integer(repsText, 1, if (timed) 3600 else 999)
+                            ?.let { onUpdateReps(if (timed) "${it}s" else it.toString()) }
                     },
-                    label = { Text("次数/时长") },
+                    label = { Text(if (timed) "目标（秒）" else "目标（次）") },
+                    isError = repsText.isNotBlank() && RecordingNumber.integer(repsText, 1, if (timed) 3600 else 999) == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )

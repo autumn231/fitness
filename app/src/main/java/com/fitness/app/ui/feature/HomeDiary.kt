@@ -1,5 +1,7 @@
 package com.fitness.app.ui.feature
 
+import com.fitness.app.data.FoodEntryKind
+import com.fitness.app.data.kind
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -185,9 +187,9 @@ fun DiaryLogRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (log.amountGram > 0)
+                    text = if (log.kind == FoodEntryKind.CatalogFood)
                         "${log.amountGram.toInt()}g · 蛋白 ${log.protein.toInt()}g / 碳水 ${log.carbs.toInt()}g / 脂肪 ${log.fat.toInt()}g"
-                    else "快速添加",
+                    else "仅热量 · 蛋白／碳水／脂肪未记录",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
