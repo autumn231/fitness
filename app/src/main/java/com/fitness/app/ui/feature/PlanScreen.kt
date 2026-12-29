@@ -57,9 +57,7 @@ fun PlanScreen(
         topBar = {
             TopAppBar(title = { Text("训练计划", fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
+                    com.fitness.app.ui.common.BackButton(onBack)
                 })
         },
         floatingActionButton = {
@@ -75,7 +73,7 @@ fun PlanScreen(
                 .fillMaxSize()
                 .padding(inner),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
                 TemplateEntryCard { onNavigate(Destinations.PlanTemplates.route) }

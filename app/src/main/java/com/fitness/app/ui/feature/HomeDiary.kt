@@ -65,7 +65,7 @@ fun WeekStrip(selected: LocalDate, onSelect: (LocalDate) -> Unit) {
                 modifier = Modifier
                     .clip(CircleShape)
                     .clickable { onSelect(date) }
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .weight(1f).padding(vertical = 4.dp)
             ) {
                 Text(
                     text = date.dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.CHINESE),
@@ -127,22 +127,22 @@ fun MealSectionHeader(
         )
         Spacer(Modifier.width(8.dp))
         Text(
+            modifier = Modifier.weight(1f),
             text = buildString {
                 if (recommended != null) append("推荐 ${recommended.first}–${recommended.last} kcal")
                 if (subtotalKcal > 0) {
                     if (isNotEmpty()) append(" · ")
-                    append("已 ${subtotalKcal.toInt()} kcal")
+                    append("已摄入 ${subtotalKcal.kcal()}")
                 }
             },
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(Modifier.weight(1f))
-        IconButton(onClick = onAdd) {
+        IconButton(onClick = onAdd, modifier = Modifier.size(48.dp)) {
             Icon(Icons.Filled.Add, contentDescription = "添加$meal", tint = MaterialTheme.colorScheme.primary)
         }
         Box {
-            IconButton(onClick = { menuOpen = true }) {
+            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Filled.MoreVert, contentDescription = "${meal}更多操作")
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
@@ -174,10 +174,7 @@ fun DiaryLogRow(
     modifier: Modifier = Modifier
 ) {
     BorderedCard(modifier = modifier, onClick = onClick) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        com.fitness.app.ui.common.RecordRow {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = log.foodName,
@@ -188,7 +185,7 @@ fun DiaryLogRow(
                 )
                 Text(
                     text = if (log.kind == FoodEntryKind.CatalogFood)
-                        "${log.amountGram.toInt()}g · 蛋白 ${log.protein.toInt()}g / 碳水 ${log.carbs.toInt()}g / 脂肪 ${log.fat.toInt()}g"
+                        "${log.amountGram.grams()} · 蛋白 ${log.protein.grams()} / 碳水 ${log.carbs.grams()} / 脂肪 ${log.fat.grams()}"
                     else "仅热量 · 蛋白／碳水／脂肪未记录",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -196,7 +193,7 @@ fun DiaryLogRow(
             }
             Spacer(Modifier.width(8.dp))
             Text(
-                text = "${log.energy.toInt()} kcal",
+                text = "${log.energy.kcal()}",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary

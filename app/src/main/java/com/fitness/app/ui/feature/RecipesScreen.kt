@@ -1,5 +1,7 @@
 package com.fitness.app.ui.feature
 
+import com.fitness.app.data.findPage
+
 import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -73,23 +75,23 @@ fun RecipeListScreen(
     onBack: () -> Unit
 ) {
     val recipeStatus = repo.catalogs.collectAsState().value[ExerciseRepository.Catalog.Recipes]
-    var filter by remember { mutableStateOf("全部") }
-    var query by remember { mutableStateOf("") }
-    val flow = remember(repo) { repo.observeAllRecipes() }
+    var filter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("全部") }
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    val flow = remember(repo) { repo.observeRecipeSearch() }
     val all by flow.collectAsStateWithLifecycle(initialValue = null)
-    val shown = all.orEmpty().filter {
-        (filter == "全部" || it.category == filter) &&
-            listOf(it.title, it.category, it.tags.joinToString(" ")).any { field -> field.contains(query.trim(), true) }
+    val page = catalogSearch(query, filter, all) {
+        all.orEmpty().findPage(query, if (query.isBlank()) Int.MAX_VALUE else 50) {
+            filter == "全部" || it.category == filter
+        }
     }
+    val shown = page.rows
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("食谱", fontWeight = FontWeight.SemiBold) },
+                title = { Column { Text("食谱"); target?.let { Text(mealLabel(it.date, it.meal), style = MaterialTheme.typography.labelMedium) } } },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
+                    com.fitness.app.ui.common.BackButton(onBack)
                 }
             )
         }
@@ -99,7 +101,7 @@ fun RecipeListScreen(
                 .fillMaxSize()
                 .padding(inner),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
                 OutlinedTextField(query, { query = it }, label = { Text("搜索食谱") },
@@ -107,7 +109,7 @@ fun RecipeListScreen(
             }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(CATEGORY_FILTERS) { cat ->
+                    items(CATEGORY_FILTERS, key = { it }) { cat ->
                         FilterChip(
                             selected = filter == cat,
                             onClick = { filter = cat },
@@ -130,16 +132,22 @@ fun RecipeListScreen(
                 item { Text("正在读取食谱…") }
             } else if (recipeStatus == ExerciseRepository.CatalogStatus.Failed) {
                 item { Text("内置食谱读取失败，可在页面上方重试") }
+            } else if (page.pending) {
+                item { Text("正在搜索…") }
             } else if (shown.isEmpty()) {
                 item {
                     EmptyState(
                         icon = Icons.Outlined.RestaurantMenu,
-                        title = "这个分类下还没有食谱",
+                        title = if (query.isBlank()) "这个分类下还没有食谱" else "没有匹配的食谱",
                         subtitle = "点上方「新建食谱」，把你常做的菜存下来",
                         modifier = Modifier.padding(top = 24.dp)
                     )
                 }
             }
+            if (!page.pending && shown.isEmpty() && (query.isNotBlank() || filter != "全部")) {
+                item { ClearSearchAction(onClick = { query = ""; filter = "全部" }, label = "清除筛选") }
+            }
+            if (page.total > 0) item { Text(page.label("食谱"), style = MaterialTheme.typography.bodySmall) }
             items(shown, key = { it.id }) { recipe ->
                 RecipeCard(repo, recipe) { onNavigate(Destinations.RecipeDetail.create(recipe.id, target)) }
             }
@@ -175,7 +183,7 @@ private fun RecipeCard(repo: ExerciseRepository, recipe: Recipe, onClick: () -> 
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "约 ${totals.energy.toInt()} 千卡 · 蛋白质 ${fmt(totals.protein)} 克 · ${recipe.ingredients.size} 样食材",
+                text = "约 ${totals.energy.kcal()} · 蛋白质 ${fmt(totals.protein)} g · ${recipe.ingredients.size} 样食材",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -233,9 +241,7 @@ fun RecipeDetailScreen(
             TopAppBar(
                 title = { Text(recipe?.title ?: "食谱", fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
+                    com.fitness.app.ui.common.BackButton(onBack)
                 },
                 actions = {
                     if (recipe?.editable == true) {
@@ -281,7 +287,7 @@ fun RecipeDetailScreen(
                             .fillMaxWidth()
                             .padding(16.dp)
                     ) {
-                        Text(if (adding) "正在加入…" else "追加至 $date $meal · $servings 份")
+                        Text(if (adding) "正在加入…" else "${mealLabel(date, meal)} · $servings 份")
                     }
                 }
             }
@@ -305,7 +311,7 @@ fun RecipeDetailScreen(
                     .fillMaxSize()
                     .padding(inner),
                 contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item {
                     Text(
@@ -345,7 +351,7 @@ fun RecipeDetailScreen(
                             Text("加入到", fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.height(6.dp))
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(Meals.ALL) { m ->
+                                items(Meals.ALL, key = { it }) { m ->
                                     FilterChip(
                                         selected = meal == m,
                                         onClick = { meal = m },
@@ -370,10 +376,10 @@ fun RecipeDetailScreen(
                                 .padding(16.dp),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            NutritionCell("热量", "${totals.energy.toInt()} 千卡")
-                            NutritionCell("蛋白质", "${fmt(totals.protein)} 克")
-                            NutritionCell("碳水", "${fmt(totals.carbs)} 克")
-                            NutritionCell("脂肪", "${fmt(totals.fat)} 克")
+                            NutritionCell("热量", "${totals.energy.kcal()}")
+                            NutritionCell("蛋白质", "${fmt(totals.protein)} g")
+                            NutritionCell("碳水", "${fmt(totals.carbs)} g")
+                            NutritionCell("脂肪", "${fmt(totals.fat)} g")
                         }
                     }
                 }
@@ -397,7 +403,7 @@ fun RecipeDetailScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
@@ -411,7 +417,7 @@ fun RecipeDetailScreen(
                                 }
                             }
                             Text(
-                                "${fmt(ing.gram * servings)} 克",
+                                "${fmt(ing.gram * servings)} g",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -473,4 +479,4 @@ private fun NutritionCell(label: String, value: String) {
 }
 
 private fun fmt(v: Double): String =
-    if (v == v.toLong().toDouble()) v.toLong().toString() else "%.1f".format(v)
+    v.display(1)

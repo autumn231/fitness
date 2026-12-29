@@ -1,6 +1,5 @@
 package com.fitness.app.ui.feature
 
-import com.fitness.app.i18n.searchExercises
 import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -65,10 +64,9 @@ fun PickerScreen(
     onOpenExercise: (String) -> Unit
 ) {
     val catalogStatus = repo.catalogs.collectAsState().value[ExerciseRepository.Catalog.Exercises]
-    val exercises = repo.all()
-    var query by remember { mutableStateOf("") }
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     // 仅看收藏
-    var onlyFavorites by remember { mutableStateOf(false) }
+    var onlyFavorites by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val planState = repo.observePlan(planId).collectAsStateWithLifecycle(initialValue = null)
     val existingIds = remember(planState.value) {
         planState.value?.items?.map { it.exerciseId }?.toSet() ?: emptySet()
@@ -77,24 +75,23 @@ fun PickerScreen(
 
     val favoriteRows by remember(repo) { repo.observeFavorites() }.collectAsState(initial = emptyList())
     val recentRows by remember(repo) { repo.observeRecents() }.collectAsState(initial = emptyList())
-    var onlyRecent by remember { mutableStateOf(false) }
+    var onlyRecent by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val ids = when {
         onlyFavorites -> favoriteRows.map { it.exerciseId }.toSet()
         onlyRecent -> recentRows.map { it.exerciseId }.toSet()
         else -> null
     }
-    val results = remember(query, ids, catalogStatus) {
-        searchExercises(exercises, query, ids = ids)
+    val page = catalogSearch(query, ids, catalogStatus) {
+        repo.searchExercises(query, ids = ids)
     }
+    val results = page.rows
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("添加动作", fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
+                    com.fitness.app.ui.common.BackButton(onBack)
                 }
             )
         }
@@ -111,13 +108,18 @@ fun PickerScreen(
                 placeholder = { Text("搜索动作…") },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp)
+                shape = MaterialTheme.shapes.medium
             )
-            Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = onlyFavorites, onClick = { onlyFavorites = !onlyFavorites; onlyRecent = false }, label = { Text("收藏") })
-                FilterChip(selected = onlyRecent, onClick = { onlyRecent = !onlyRecent; onlyFavorites = false }, label = { Text("最近") })
+                FilterChip(selected = onlyRecent, onClick = { onlyRecent = !onlyRecent; onlyFavorites = false }, label = { Text("最近浏览") })
             }
-            if (results.isEmpty()) {
+            if (page.pending) {
+                Text("正在搜索…", Modifier.padding(16.dp))
+            } else if (results.isEmpty()) {
+                if (catalogStatus == ExerciseRepository.CatalogStatus.Ready) {
+                    ClearSearchAction(onClick = { query = ""; onlyFavorites = false; onlyRecent = false }, label = "清除筛选")
+                }
                 val msg = when (catalogStatus) { ExerciseRepository.CatalogStatus.Loading -> "正在加载动作库…"; ExerciseRepository.CatalogStatus.Failed -> "动作库加载失败"; else -> "没有匹配的动作" }
                 Text(
                     text = msg,
@@ -126,10 +128,11 @@ fun PickerScreen(
                     modifier = Modifier.padding(24.dp)
                 )
             } else {
+                Text(page.label("动作"), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(results, key = { it.id }) { ex ->
                         val alreadyAdded = ex.id in existingIds

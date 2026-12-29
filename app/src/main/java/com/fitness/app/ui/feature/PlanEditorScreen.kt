@@ -99,9 +99,7 @@ fun PlanEditorScreen(
             TopAppBar(
                 title = { Text(if (isNew) "新建计划" else "编辑计划", fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
+                    com.fitness.app.ui.common.BackButton(onBack)
                 },
                 actions = {
                     IconButton(

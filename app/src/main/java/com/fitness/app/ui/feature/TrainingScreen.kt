@@ -40,6 +40,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -81,14 +82,11 @@ fun TrainingScreen(
     val plans by vm.plans.collectAsStateWithLifecycle()
     val session = vm.activeSession.collectAsStateWithLifecycle().value
     val allSessions by vm.allSessions.collectAsStateWithLifecycle()
-    val sets by vm.sets.collectAsStateWithLifecycle()
-    val prevMap by vm.prevMap.collectAsStateWithLifecycle()
+    val observedSets by vm.sets.collectAsStateWithLifecycle()
+    val (previousSession, previousRows) = vm.previous.collectAsStateWithLifecycle().value
+    val sets = observedSets.takeIf { it.firstOrNull()?.sessionId == session?.id }.orEmpty()
+    val prevMap = previousRows.takeIf { previousSession == session?.id }.orEmpty()
     val selectedPlanId by vm.selectedPlanId.collectAsStateWithLifecycle()
-    val totalSeconds by vm.totalSeconds.collectAsStateWithLifecycle()
-    val timerRunning by vm.timerRunning.collectAsStateWithLifecycle()
-    val restTotal by vm.restTotal.collectAsStateWithLifecycle()
-    val restRemaining by vm.restRemaining.collectAsStateWithLifecycle()
-    val restRunning by vm.restRunning.collectAsStateWithLifecycle()
     val showPicker by vm.showPicker.collectAsStateWithLifecycle()
     val summary by vm.summary.collectAsStateWithLifecycle()
     val historyDetail by vm.historyDetail.collectAsStateWithLifecycle()
@@ -130,7 +128,7 @@ fun TrainingScreen(
                 title = { Text("训练", fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
                     onBack?.let { back ->
-                        IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+                        com.fitness.app.ui.common.BackButton(back)
                     }
                 },
                 actions = {
@@ -149,30 +147,17 @@ fun TrainingScreen(
                 Surface(shadowElevation = 8.dp) {
                     Column(
                         modifier = Modifier
-                            .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            TextButton(onClick = vm::toggleRest) {
-                                Text(if (restRunning) "休息 ${restRemaining} 秒 · 跳过" else "休息 ${restTotal} 秒")
+                        RestControls(vm)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { vm.setShowPicker(true) }, modifier = Modifier.weight(1f)) {
+                                Text("添加动作")
                             }
-                            TextButton(onClick = { vm.extendRest(15) }) { Text("+15s") }
-                            TextButton(onClick = { vm.extendRest(30) }) { Text("+30s") }
-                        }
-                        Button(
-                            onClick = { vm.finish() },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Filled.Check, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("完成训练")
-                        }
-                        TextButton(
-                            onClick = { vm.setConfirmAbandon(true) },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("放弃这次训练", color = MaterialTheme.colorScheme.error)
+                            Button(onClick = vm::finish, modifier = Modifier.weight(1f)) {
+                                Text("完成训练")
+                            }
                         }
                     }
                 }
@@ -229,7 +214,7 @@ fun TrainingScreen(
                             enabled = !starting,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("空白训练（自由加动作）")
+                            Text("开始自由训练")
                         }
                     }
                 }
@@ -270,8 +255,7 @@ fun TrainingScreen(
                 // ---------- 进行中：组表执行 ----------
                 item {
                     TotalTimeCard(
-                        totalSeconds = totalSeconds,
-                        running = timerRunning,
+                        vm = vm,
                         completed = doneCount,
                         total = sets.size,
                         unitLabel = "组",
@@ -290,7 +274,7 @@ fun TrainingScreen(
                     }
                 }
                 groupedSets.forEach { (instanceId, exSets) ->
-                    item(key = "ex_$instanceId") {
+                    item(key = "ex_${session.id}_$instanceId") {
                         val exerciseId = exSets.first().exerciseId
                         val ex = repo.byId(exerciseId)
                         ExerciseSetCard(
@@ -315,15 +299,8 @@ fun TrainingScreen(
                     }
                 }
 
-                item {
-                    OutlinedButton(
-                        onClick = { vm.setShowPicker(true) },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("添加动作")
-                    }
+                item("abandon") {
+                    com.fitness.app.ui.common.DangerAction("放弃这次训练") { vm.setConfirmAbandon(true) }
                 }
             }
         }
@@ -412,4 +389,18 @@ private fun ConfirmTrainingRemoval(title: String, message: String, onDismiss: ()
         confirmButton = { TextButton(onClick = onConfirm) { Text("删除") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
     )
+}
+
+@Composable
+private fun RestControls(vm: TrainingViewModel) {
+    val restTotal by vm.restTotal.collectAsStateWithLifecycle()
+    val restRemaining by vm.restRemaining.collectAsStateWithLifecycle()
+    val restRunning by vm.restRunning.collectAsStateWithLifecycle()
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = vm::toggleRest, modifier = Modifier.weight(1f)) {
+            Text(if (restRunning) "休息 ${restRemaining} 秒 · 跳过" else "休息 ${restTotal} 秒")
+        }
+        TextButton(onClick = { vm.extendRest(15) }) { Text("+15 秒") }
+        TextButton(onClick = { vm.extendRest(30) }) { Text("+30 秒") }
+    }
 }

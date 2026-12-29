@@ -69,9 +69,7 @@ fun FavoritesScreen(
             TopAppBar(
                 title = { Text("收藏与历史", fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
+                    com.fitness.app.ui.common.BackButton(onBack)
                 },
                 actions = {
                     if (items.isNotEmpty()) {
@@ -112,7 +110,7 @@ fun FavoritesScreen(
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(items, key = { it }) { exerciseId ->
                         val ex = repo.byId(exerciseId) ?: return@items

@@ -69,9 +69,7 @@ fun WeightScreen(
             TopAppBar(
                 title = { Text("体重进度", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
+                    com.fitness.app.ui.common.BackButton(onBack)
                 }
             )
         },
@@ -116,7 +114,7 @@ fun WeightScreen(
                             Text("最新体重", style = MaterialTheme.typography.labelMedium)
                             Row(verticalAlignment = Alignment.Bottom) {
                                 Text(
-                                    "${formatKg(latest.weightKg)} kg",
+                                    "${latest.weightKg.kg()}",
                                     style = MaterialTheme.typography.headlineMedium,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -173,7 +171,7 @@ fun WeightScreen(
                                 )
                             }
                             Text(
-                                "${formatKg(entry.weightKg)} kg",
+                                "${entry.weightKg.kg()}",
                                 fontWeight = FontWeight.SemiBold
                             )
                             IconButton(onClick = { vm.openDelete(entry) }) {
@@ -195,7 +193,8 @@ fun WeightScreen(
         WeightEntryDialog(
             initialKg = weights.lastOrNull()?.weightKg,
             onDismiss = { vm.setShowAdd(false) },
-            onConfirm = { key, kg -> vm.saveWeight(key, kg) }
+            weightOn = vm::weightOn,
+            onConfirm = vm::saveWeight
         )
     }
     editTarget?.let { entry ->
@@ -203,14 +202,15 @@ fun WeightScreen(
             date = DateKeys.parse(entry.dateKey) ?: java.time.LocalDate.now(),
             initialKg = entry.weightKg,
             onDismiss = { vm.dismissEdit() },
-            onConfirm = { key, kg -> vm.saveWeight(key, kg) }
+            weightOn = vm::weightOn,
+            onConfirm = vm::saveWeight
         )
     }
     deleteTarget?.let { entry ->
         AlertDialog(
             onDismissRequest = { vm.dismissDelete() },
             title = { Text("删除这条体重记录？") },
-            text = { Text("${entry.dateKey}：${formatKg(entry.weightKg)} kg") },
+            text = { Text("${entry.dateKey}：${entry.weightKg.kg()}") },
             confirmButton = {
                 TextButton(onClick = { vm.confirmDelete() }) {
                     Text("删除", color = MaterialTheme.colorScheme.error)
@@ -278,6 +278,9 @@ private fun WeightTrendChart(entries: List<WeightLogEntity>, modifier: Modifier 
                 y = size.height - padY - frac * (size.height - 2 * padY)
             )
         }
+        if (java.time.temporal.ChronoUnit.DAYS.between(start, end) >= 4) {
+            drawLine(gridColor, Offset(size.width / 2, padY), Offset(size.width / 2, size.height - padY))
+        }
         // 网格线（最高/最低）
         drawLine(gridColor, Offset(0f, padY), Offset(size.width, padY), strokeWidth = 1f)
         drawLine(gridColor, Offset(0f, size.height - padY), Offset(size.width, size.height - padY), strokeWidth = 1f)
@@ -291,8 +294,10 @@ private fun WeightTrendChart(entries: List<WeightLogEntity>, modifier: Modifier 
             drawCircle(color = lineColor, radius = 4f, center = point(i))
         }
     }
+    val days = java.time.temporal.ChronoUnit.DAYS.between(start, end)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(start.toString(), style = MaterialTheme.typography.labelSmall)
+        if (days >= 4) Text(start.plusDays(days / 2).toString().takeLast(5), style = MaterialTheme.typography.labelSmall)
         Text(end.toString(), style = MaterialTheme.typography.labelSmall)
     }
     }

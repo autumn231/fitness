@@ -20,7 +20,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.testTag
+import com.fitness.app.ui.theme.Spacing
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -63,7 +69,7 @@ import java.util.Locale
  * 状态与聚合在 HomeViewModel（第 3 期迁出）；卡片组件在 HomeCards，
  * 周条/餐次/日记行在 HomeDiary。
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     repo: ExerciseRepository,
@@ -86,14 +92,14 @@ fun HomeScreen(
             vm.dismissBatch()
         }
     }
-    val summary by vm.daySummary.collectAsStateWithLifecycle()
-    val trends by vm.trends.collectAsStateWithLifecycle()
+    val latestWeights by vm.latestWeights.collectAsStateWithLifecycle()
+    val activeSession by vm.activeSession.collectAsStateWithLifecycle()
+    val sessions by vm.daySessions.collectAsStateWithLifecycle()
     val tdeeOverride by vm.tdeeOverride.collectAsStateWithLifecycle()
     val profile by vm.profile.collectAsStateWithLifecycle()
 
     val cardConfigs by vm.cardConfigs.collectAsStateWithLifecycle()
     val editCardsMode by vm.editCardsMode.collectAsStateWithLifecycle()
-    val allSessions by vm.sessions.collectAsStateWithLifecycle()
     val editLog by vm.editLog.collectAsStateWithLifecycle()
     val quickAddMeal by vm.quickAddMeal.collectAsStateWithLifecycle()
     val saveTemplateMeal by vm.saveTemplateMeal.collectAsStateWithLifecycle()
@@ -117,14 +123,36 @@ fun HomeScreen(
 
     val isToday = selectedDate == LocalDate.now()
     val dateKey = DateKeys.of(selectedDate)
-    val latestWeight = summary.latestWeight
+    val latestWeight = latestWeights.firstOrNull()
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbar) },
-        floatingActionButton = {
-            FloatingActionButton(onClick = { vm.setShowQuickSheet(true) }) {
-                Icon(Icons.Filled.Add, contentDescription = "快速记录")
+        topBar = {
+            Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp)) {
+                Text(
+                    text = "${selectedDate.monthValue}月${selectedDate.dayOfMonth}日 · ${selectedDate.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.CHINESE)}",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (isToday) "今天" else "历史记录（可补记）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    if (!isToday) TextButton(onClick = vm::backToToday) { Text("回到今天") }
+                    if (!editCardsMode) {
+                        TextButton(onClick = { vm.setEditCardsMode(true) }) { Text("编辑卡片") }
+                    }
+                    TextButton(
+                        onClick = { vm.setShowQuickSheet(true) },
+                        modifier = Modifier.sizeIn(minHeight = Spacing.touch).testTag("home_quick_record")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null)
+                        Text("快速记录")
+                    }
+                }
             }
         }
     ) { inner ->
@@ -132,37 +160,14 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(inner)
-                .statusBarsPadding(),
-            contentPadding = PaddingValues(bottom = 96.dp),
+                .testTag("home_diary"),
+            contentPadding = PaddingValues(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            // 日期标题
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "${selectedDate.monthValue}月${selectedDate.dayOfMonth}日 · ${
-                                selectedDate.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.CHINESE)
-                            }",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = if (isToday) "今天" else "历史记录（可补记）",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (!isToday) {
-                        TextButton(onClick = { vm.backToToday() }) { Text("回到今天") }
-                    }
-                    if (!editCardsMode) {
-                        TextButton(onClick = { vm.setEditCardsMode(true) }) { Text("编辑卡片") }
+            if (activeSession != null) {
+                item("resume") {
+                    TextButton(onClick = { onNavigate(Destinations.Training.route) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("继续进行中的训练 →")
                     }
                 }
             }
@@ -178,6 +183,9 @@ fun HomeScreen(
             // 概览卡片（可自定义：第 4 期）
             if (editCardsMode) {
                 item {
+                    TextButton(onClick = vm::resetCards, modifier = Modifier.padding(horizontal = 16.dp)) {
+                        Text("恢复默认卡片")
+                    }
                     HomeCardManager(
                         configs = cardConfigs,
                         onMove = { id, up -> vm.moveCard(id, up) },
@@ -190,8 +198,11 @@ fun HomeScreen(
                 cardConfigs.filter { it.visible }.forEach { cfg ->
                     when (cfg.id) {
                         HomeCards.BUDGET -> item(key = "card_budget") {
-                            if (day == null) Text("正在读取饮食记录…", modifier = Modifier.padding(16.dp))
+                            if (day == null) com.fitness.app.ui.common.LoadingState("正在读取饮食记录…")
                             else BudgetCard(
+                                missing = missingFields(profile, latestWeight?.weightKg),
+                                onProfile = { onNavigate(Destinations.ProfileEdit.route) },
+                                onWeight = { vm.setShowWeight(true) },
                                 energy = day.energy,
                                 historical = !isToday,
                                 protein = logs.sumOf { it.protein },
@@ -204,13 +215,14 @@ fun HomeScreen(
                             WeightCard(
                                 latestKg = latestWeight?.weightKg,
                                 latestDate = latestWeight?.dateKey,
-                                delta = summary.weightDelta,
+                                delta = latestWeight?.weightKg?.let { latest -> latestWeights.getOrNull(1)?.let { latest - it.weightKg } },
                                 onRecord = { vm.setShowWeight(true) },
                                 onOpenProgress = { onNavigate(Destinations.Weight.route) },
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                             )
                         }
                         HomeCards.TREND -> item(key = "card_trend") {
+                            val trends by vm.trends.collectAsStateWithLifecycle()
                             TrendCard(
                                 trends = trends,
                                 onClick = { onNavigate(Destinations.Weight.route) },
@@ -265,7 +277,7 @@ fun HomeScreen(
 
             // 训练记录（v3.9 合并到主页；v3.11 改为与页面同一日期口径：
             // 只显示选中当天的会话（含进行中），和四餐记录保持一致）
-            val daySessions = allSessions.filter { it.dateKey == dateKey }
+            val daySessions = sessions.filter { it.dateKey == dateKey }
             item(key = "sessions_header") {
                 Row(
                     modifier = Modifier
@@ -341,13 +353,14 @@ fun HomeScreen(
         WeightEntryDialog(
             date = LocalDate.now(),
             initialKg = latestWeight?.weightKg,
+            weightOn = vm::weightOn,
             onDismiss = { vm.setShowWeight(false) },
-            onConfirm = { key, kg -> vm.recordWeight(key, kg) }
+            onConfirm = vm::recordWeight
         )
     }
     if (showQuickSheet) {
         ModalBottomSheet(onDismissRequest = { vm.setShowQuickSheet(false) }) {
-            Column(modifier = Modifier.padding(bottom = 32.dp)) {
+            Column(Modifier.testTag("home_quick_sheet").verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
                 QuickActionRow("记饮食", "添加今天吃的食物") {
                     vm.setShowQuickSheet(false)
                     onNavigate(
@@ -393,7 +406,7 @@ private fun SessionRecordRow(
     val statusText = if (session.endedAt == null) "进行中" else "已完成"
     BorderedCard(modifier = modifier) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {

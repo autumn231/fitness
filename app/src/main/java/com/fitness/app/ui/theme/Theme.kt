@@ -8,7 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import com.fitness.app.data.prefs.ThemeMode
 
-private val LightColors = lightColorScheme(
+internal val LightColors = lightColorScheme(
     primary = OrangeAction,
     onPrimary = Color.White,
     primaryContainer = Color(0xFFFFDBCE),
@@ -29,11 +29,11 @@ private val LightColors = lightColorScheme(
     onSurfaceVariant = LightOnSurfaceVariant,
     surfaceContainer = LightSurfaceContainer,
     surfaceContainerHigh = LightSurfaceContainerHigh,
-    outline = LightOutline,
+    outline = LightOnSurfaceVariant,
     outlineVariant = LightOutline
 )
 
-private val DarkColors = darkColorScheme(
+internal val DarkColors = darkColorScheme(
     primary = OrangeLight,
     onPrimary = Color(0xFF4A1500),
     primaryContainer = Color(0xFF7A2A14),
@@ -54,17 +54,19 @@ private val DarkColors = darkColorScheme(
     onSurfaceVariant = DarkOnSurfaceVariant,
     surfaceContainer = DarkSurfaceContainer,
     surfaceContainerHigh = DarkSurfaceContainerHigh,
-    outline = DarkOutline,
+    outline = DarkOnSurfaceVariant,
     outlineVariant = DarkOutline
 )
 
+fun ThemeMode.isDark(systemDark: Boolean) = when (this) {
+    ThemeMode.SYSTEM -> systemDark
+    ThemeMode.LIGHT -> false
+    ThemeMode.DARK -> true
+}
+
 @Composable
 fun FitnessTheme(themeMode: ThemeMode, content: @Composable () -> Unit) {
-    val dark = when (themeMode) {
-        ThemeMode.SYSTEM -> isSystemInDarkTheme()
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
-    }
+    val dark = themeMode.isDark(isSystemInDarkTheme())
     MaterialTheme(
         colorScheme = if (dark) DarkColors else LightColors,
         typography = Typography,

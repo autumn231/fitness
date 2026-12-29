@@ -56,9 +56,7 @@ fun AboutScreen(onBack: () -> Unit) {
             TopAppBar(
                 title = { Text("关于", fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
+                    com.fitness.app.ui.common.BackButton(onBack)
                 }
             )
         }
@@ -92,7 +90,7 @@ fun AboutScreen(onBack: () -> Unit) {
                 Icon(
                     imageVector = Icons.Outlined.FitnessCenter,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(48.dp)
                 )
             }

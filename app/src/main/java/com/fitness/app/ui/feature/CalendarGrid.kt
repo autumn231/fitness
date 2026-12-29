@@ -174,6 +174,7 @@ private fun CalendarDayCell(
                 fontWeight = if (isToday || isSelected) FontWeight.Bold else FontWeight.Normal,
                 color = fgColor
             )
+            Box(Modifier.height(16.dp), contentAlignment = Alignment.Center) {
             if (isFinished) {
                 // 已完成：绿色对勾（与「已排计划」的圆点区分）
                 Text(
@@ -181,18 +182,19 @@ private fun CalendarDayCell(
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                     color = if (isSelected) MaterialTheme.colorScheme.onPrimary
-                    else Color(0xFF2E7D32)
+                    else if (isToday) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.tertiary
                 )
             } else if (hasSchedule) {
                 Box(
                     modifier = Modifier
-                        .size(5.dp)
+                        .size(8.dp)
                         .clip(CircleShape)
                         .background(
                             if (isSelected) MaterialTheme.colorScheme.onPrimary
                             else MaterialTheme.colorScheme.primary
                         )
                 )
+            }
             }
         }
     }
@@ -230,7 +232,7 @@ fun SelectedDateCard(
                     text = "✓ $finishedSummary",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF2E7D32)
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
                 Spacer(Modifier.height(8.dp))
             }
@@ -248,11 +250,11 @@ fun SelectedDateCard(
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                 )
                 Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Surface(
                         modifier = Modifier
                             .weight(1f)
-                            .clickable(onClick = onStartTraining),
+                            .clickable(onClick = onStartTraining).height(48.dp),
                         shape = CardShape,
                         color = MaterialTheme.colorScheme.primary
                     ) {
@@ -262,13 +264,13 @@ fun SelectedDateCard(
                             color = MaterialTheme.colorScheme.onPrimary,
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(vertical = 10.dp)
+                            modifier = Modifier.padding(vertical = 8.dp)
                         )
                     }
                     Surface(
                         modifier = Modifier
                             .weight(1f)
-                            .clickable(onClick = onSetPlan),
+                            .clickable(onClick = onSetPlan).height(48.dp),
                         shape = CardShape,
                         color = MaterialTheme.colorScheme.surface
                     ) {
@@ -277,7 +279,7 @@ fun SelectedDateCard(
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurface,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(vertical = 10.dp)
+                            modifier = Modifier.padding(vertical = 8.dp)
                         )
                     }
                     IconButton(onClick = onRemove) {
@@ -298,7 +300,7 @@ fun SelectedDateCard(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(onClick = onSetPlan),
+                        .clickable(onClick = onSetPlan).height(48.dp),
                     shape = CardShape,
                     color = MaterialTheme.colorScheme.primary
                 ) {

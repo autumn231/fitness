@@ -16,6 +16,7 @@ import com.fitness.app.data.elapsedSeconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -52,21 +53,27 @@ class TrainingViewModel(
 ) : ViewModel() {
 
     val plans: StateFlow<List<PlanWithItems>> = repo.observePlans()
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val activeSession: StateFlow<WorkoutSessionEntity?> = repo.observeActiveSession()
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val allSessions: StateFlow<List<WorkoutSessionEntity>> = repo.observeSessions()
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val sets: StateFlow<List<WorkoutSetEntity>> = activeSession
         .map { it?.id }.distinctUntilChanged()
         .flatMapLatest { id -> if (id == null) flowOf(emptyList()) else repo.observeSets(id) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    private val _prevMap = MutableStateFlow<Map<Pair<String, String>, List<WorkoutSetEntity>>>(emptyMap())
-    val prevMap: StateFlow<Map<Pair<String, String>, List<WorkoutSetEntity>>> = _prevMap.asStateFlow()
+    val previous = sets
+        .map { rows -> rows.firstOrNull()?.sessionId to rows.map { it.exerciseId to it.mode }.distinct() }
+        .distinctUntilChanged()
+        .mapLatest { (id, keys) ->
+            id to if (id == null) emptyMap() else
+                keys.associateWith { (exercise, mode) -> repo.previousSets(exercise, id, mode) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null to emptyMap())
 
     private val _selectedPlanId = MutableStateFlow(initialPlanId)
     val selectedPlanId: StateFlow<Long> = _selectedPlanId.asStateFlow()
@@ -158,13 +165,7 @@ class TrainingViewModel(
                 }
             }
         }
-        viewModelScope.launch {
-            sets.map { rows -> rows.firstOrNull()?.sessionId to rows.map { it.exerciseId to it.mode }.distinct() }
-                .distinctUntilChanged().collect { (id, keys) ->
-                    _prevMap.value = if (id == null) emptyMap()
-                    else keys.associateWith { (exercise, mode) -> repo.previousSets(exercise, id, mode) }
-                }
-        }
+
     }
 
     private fun changeTimer(edit: (WorkoutSessionEntity, Long) -> WorkoutSessionEntity) {

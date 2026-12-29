@@ -26,7 +26,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         EnergyTargetEntity::class,
         MealOperationEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -183,16 +183,30 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // Unsupported versions fail closed and leave the original database intact.
         internal fun builder(context: Context, name: String) = Room.databaseBuilder(
             context.applicationContext, AppDatabase::class.java, name
         )
-            .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+            .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
             .addCallback(object : Callback() {
                 override fun onCreate(db: SupportSQLiteDatabase) = installActiveIndex(db)
             })
 
-        // Unsupported versions fail closed. Room leaves the existing DB and its
-        // journal in place, and SQLite rolls back any failed migration.
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_food_logs_dateKey_addedAt` ON `food_logs` (`dateKey`, `addedAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_food_logs_dateKey_meal_addedAt` ON `food_logs` (`dateKey`, `meal`, `addedAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_food_logs_foodId_addedAt_id` ON `food_logs` (`foodId`, `addedAt`, `id`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_food_logs_batchId` ON `food_logs` (`batchId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_workout_sessions_dateKey_endedAt` ON `workout_sessions` (`dateKey`, `endedAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_workout_sessions_endedAt_parked_startedAt` ON `workout_sessions` (`endedAt`, `parked`, `startedAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_workout_sessions_startedAt` ON `workout_sessions` (`startedAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_workout_sets_sessionId_sortOrder_setIndex` ON `workout_sets` (`sessionId`, `sortOrder`, `setIndex`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_workout_sets_sessionId_exerciseInstanceId` ON `workout_sets` (`sessionId`, `exerciseInstanceId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_workout_sets_exerciseId_mode_done_sessionId_setIndex` ON `workout_sets` (`exerciseId`, `mode`, `done`, `sessionId`, `setIndex`)")
+            }
+        }
+
         fun get(context: Context): AppDatabase = INSTANCE ?: synchronized(this) {
             INSTANCE ?: builder(context, "fitness.db").build().also { INSTANCE = it }
         }

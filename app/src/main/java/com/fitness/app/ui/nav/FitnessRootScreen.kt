@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.scale
 import androidx.navigation.NavType
 import androidx.navigation.NavBackStackEntry
@@ -122,8 +123,8 @@ fun FitnessRootScreen(repo: ExerciseRepository) {
         Column(Modifier.padding(inner)) {
             catalogs.forEach { (catalog, status) ->
                 if (status == ExerciseRepository.CatalogStatus.Failed) {
-                    TextButton(onClick = { scope.launch { repo.loadCatalog(catalog) } }) {
-                        Text("${catalog.label}库加载失败，点击重试")
+                    com.fitness.app.ui.common.RetryState("${catalog.label}库加载失败") {
+                        scope.launch { repo.loadCatalog(catalog) }
                     }
                 }
             }
@@ -413,6 +414,7 @@ private fun ModernNavigationBar(
         tabs.forEach { tab ->
             val selected = currentRoute == tab.dest.route
             NavigationBarItem(
+                modifier = Modifier.testTag("tab_${tab.label}"),
                 selected = selected,
                 onClick = { if (!selected) onNavigate(tab.dest.route) },
                 icon = {

@@ -1,6 +1,9 @@
 package com.fitness.app
 
 import android.os.Bundle
+import androidx.activity.SystemBarStyle
+import androidx.compose.foundation.isSystemInDarkTheme
+import com.fitness.app.ui.theme.isDark
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -14,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -31,6 +35,11 @@ class MainActivity : ComponentActivity() {
         setContent {
             val themeMode by repo.settings.themeMode
                 .collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
+            val dark = themeMode.isDark(isSystemInDarkTheme())
+            LaunchedEffect(dark) {
+                val bars = SystemBarStyle.auto(0, 0) { dark }
+                enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+            }
             FitnessTheme(themeMode) {
                 var ready by remember { mutableStateOf(false) }
                 var failed by remember { mutableStateOf(false) }
@@ -45,7 +54,11 @@ class MainActivity : ComponentActivity() {
                         failed = true
                     }
                 }
-                if (ready) FitnessRootScreen(repo)
+                if (ready) {
+                    Box(Modifier.fillMaxSize().testTag(if (dark) "theme_dark" else "theme_light")) {
+                        FitnessRootScreen(repo)
+                    }
+                }
                 else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     if (failed) Text("无法打开本地记录。已保留原始数据库，请勿卸载应用。")
                     else CircularProgressIndicator()

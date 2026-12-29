@@ -6,19 +6,16 @@ import com.fitness.app.data.DateKeys
 import com.fitness.app.data.DayDiaryUiState
 import com.fitness.app.data.MealTarget
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.map
 import java.util.UUID
 import com.fitness.app.data.ExerciseRepository
 import com.fitness.app.data.Meals
 import com.fitness.app.data.TrendConclusion
 import com.fitness.app.data.Trends
-import com.fitness.app.data.effectiveTdee
-import com.fitness.app.data.estimateBurnKcal
-import com.fitness.app.data.local.CalendarPlanEntity
+import com.fitness.app.ui.feature.display
+import com.fitness.app.ui.feature.kg
 import com.fitness.app.data.local.FoodLogEntity
-import com.fitness.app.data.local.PlanWithItems
 import com.fitness.app.data.local.ProfileEntity
-import com.fitness.app.data.local.WeightLogEntity
-import com.fitness.app.data.local.WorkoutSessionEntity
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -52,22 +49,6 @@ object HomeCards {
 
 data class HomeCardConfig(val id: String, val visible: Boolean)
 
-/** 选中日期当天的聚合数字（今日页总账/训练/体重卡共用）。 */
-data class HomeDaySummary(
-    val protein: Double = 0.0,
-    val carbs: Double = 0.0,
-    val fat: Double = 0.0,
-    val daySessions: List<WorkoutSessionEntity> = emptyList(),
-    val todayPlan: PlanWithItems? = null,
-    val latestWeight: WeightLogEntity? = null,
-    /** 最新体重与上一次的差（kg），不足两条时为 null。 */
-    val weightDelta: Double? = null
-)
-
-/**
- * 今日页状态（第 3 期从 HomeScreen 迁出）：查看日期、数据流、当天聚合、
- * 趋势结论、卡片配置与全部对话框状态。餐次时间轴本身只是渲染 logs。
- */
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class HomeViewModel(
     private val repo: ExerciseRepository
@@ -81,98 +62,45 @@ class HomeViewModel(
     val diary: StateFlow<DayDiaryUiState> = _selectedDate.flatMapLatest { date ->
         val key = DateKeys.of(date)
         repo.observeDayDiary(key).onStart { emit(DayDiaryUiState(key, loaded = false)) }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, DayDiaryUiState(DateKeys.today(), loaded = false))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DayDiaryUiState(DateKeys.today(), loaded = false))
 
     val tdeeOverride: StateFlow<Int> = repo.settings.tdee
-        .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
     val profile: StateFlow<ProfileEntity?> = repo.observeProfile()
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
-    val weights: StateFlow<List<WeightLogEntity>> = repo.observeWeights()
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-    val sessions: StateFlow<List<WorkoutSessionEntity>> = repo.observeSessions()
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-    val activeSession: StateFlow<WorkoutSessionEntity?> = repo.observeActiveSession()
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
-    val calendarPlans: StateFlow<List<CalendarPlanEntity>> = repo.observeCalendarPlans()
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-    val plans: StateFlow<List<PlanWithItems>> = repo.observePlans()
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-    private val allFoodLogs: StateFlow<List<FoodLogEntity>> = repo.observeAllFoodLogs()
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val latestWeights = repo.observeLatestWeightPair()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val activeSession = repo.observeActiveSession()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val daySessions = _selectedDate.flatMapLatest { date ->
+        val key = DateKeys.of(date)
+        repo.observeDaySessions(key).onStart { emit(emptyList()) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val daySummary: StateFlow<HomeDaySummary> = combine(
-        diary, weights, sessions, calendarPlans, plans
-    ) { values ->
-        @Suppress("UNCHECKED_CAST")
-        val diary = values[0] as DayDiaryUiState
-        @Suppress("UNCHECKED_CAST")
-        val allWeights = values[1] as List<WeightLogEntity>
-        @Suppress("UNCHECKED_CAST")
-        val allSessions = values[2] as List<WorkoutSessionEntity>
-        @Suppress("UNCHECKED_CAST")
-        val calPlans = values[3] as List<CalendarPlanEntity>
-        @Suppress("UNCHECKED_CAST")
-        val allPlans = values[4] as List<PlanWithItems>
-        val dateKey = diary.date
-        val latestWeight = allWeights.lastOrNull()
-        val dayLogs = diary.logs
-        val daySessions = allSessions.filter { it.dateKey == dateKey && it.endedAt != null }
-        val plan = calPlans.firstOrNull { it.dateKey == dateKey }
-            ?.let { entry -> allPlans.firstOrNull { it.plan.id == entry.planId } }
-        HomeDaySummary(
-            protein = dayLogs.sumOf { it.protein },
-            carbs = dayLogs.sumOf { it.carbs },
-            fat = dayLogs.sumOf { it.fat },
-            daySessions = daySessions,
-            todayPlan = plan,
-            latestWeight = latestWeight,
-            weightDelta = if (allWeights.size >= 2)
-                allWeights.last().weightKg - allWeights[allWeights.size - 2].weightKg
-            else null
-        )
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, HomeDaySummary())
-
-    /** 趋势结论：体重 / 训练 / 摄入三条（第 4 期）。 */
-    val trends: StateFlow<List<TrendConclusion>> = combine(weights, sessions, allFoodLogs) { w, s, l ->
-        listOf(Trends.weightTrend(w), Trends.trainingTrend(s), Trends.intakeTrend(l))
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    private val trendToday = MutableStateFlow(LocalDate.now())
+    val trends = trendToday.flatMapLatest { today ->
+        val from = DateKeys.of(Trends.windowStart(today))
+        val through = DateKeys.of(today)
+        combine(
+            repo.observeWeightWindow(from, through),
+            repo.observeCompletedSessions(from, through),
+            repo.observeDailyIntake(from, through)
+        ) { weights, sessions, intake ->
+            listOf(Trends.weightTrend(weights, today), Trends.trainingTrend(sessions, today),
+                Trends.dailyIntakeTrend(intake, today))
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     // ---------- 卡片配置 ----------
-    private val _cardConfigs = MutableStateFlow(parseCardConfig(""))
-    val cardConfigs: StateFlow<List<HomeCardConfig>> = _cardConfigs.asStateFlow()
+    val cardConfigs = repo.settings.homeCardsConfig
+        .map(::parseCardConfig)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), defaultCardConfigs())
 
     private val _editCardsMode = MutableStateFlow(false)
     val editCardsMode: StateFlow<Boolean> = _editCardsMode.asStateFlow()
 
-    init {
-        viewModelScope.launch {
-            repo.settings.homeCardsConfig.collect { raw -> _cardConfigs.value = parseCardConfig(raw) }
-        }
-    }
-
-    /** v3.5 新默认：顺序不变，仅热量总账（BUDGET）默认显示，其余默认隐藏。 */
-    private fun defaultCardConfigs(): List<HomeCardConfig> =
-        HomeCards.DEFAULT_ORDER.map { HomeCardConfig(it, visible = it == HomeCards.BUDGET) }
-
-    private fun parseCardConfig(raw: String): List<HomeCardConfig> {
-        // 存量迁移（v3.5）：v3.4 的默认是四张卡全显示，用户刚装上时落盘的配置串
-        // 很可能就是这个旧默认值。若存量串与旧默认完全一致，说明用户从未在
-        // 「编辑卡片」里改过，按 v3.5 新默认（仅热量总账）生效；只要与旧默认有
-        // 任何不同，就是用户手动改过的，一律尊重存量、不做处理。
-        if (raw.isBlank() || raw == LEGACY_DEFAULT_RAW) return defaultCardConfigs()
-        val parsed = raw.split(",").mapNotNull { part ->
-            val seg = part.trim().split(":")
-            val id = seg.getOrNull(0) ?: return@mapNotNull null
-            if (id !in HomeCards.DEFAULT_ORDER) return@mapNotNull null
-            HomeCardConfig(id, visible = seg.getOrNull(1) != "0")
-        }
-        val missing = HomeCards.DEFAULT_ORDER.filter { id -> parsed.none { it.id == id } }
-        return parsed + missing.map { HomeCardConfig(it, visible = it == HomeCards.BUDGET) }
-    }
-
-    private fun persistCardConfig() {
-        val raw = _cardConfigs.value.joinToString(",") { "${it.id}:${if (it.visible) 1 else 0}" }
-        viewModelScope.launch { repo.settings.setHomeCardsConfig(raw) }
+    fun resetCards() {
+        viewModelScope.launch { repo.settings.setHomeCardsConfig("") }
     }
 
     fun setEditCardsMode(on: Boolean) {
@@ -180,22 +108,27 @@ class HomeViewModel(
     }
 
     fun setCardVisible(id: String, visible: Boolean) {
-        _cardConfigs.value = _cardConfigs.value.map {
-            if (it.id == id) it.copy(visible = visible) else it
+        viewModelScope.launch {
+            repo.settings.updateHomeCardsConfig { raw ->
+                encodeCardConfig(parseCardConfig(raw).map { if (it.id == id) it.copy(visible = visible) else it })
+            }
         }
-        persistCardConfig()
     }
 
     fun moveCard(id: String, up: Boolean) {
-        val list = _cardConfigs.value.toMutableList()
-        val idx = list.indexOfFirst { it.id == id }
-        if (idx < 0) return
-        val target = if (up) idx - 1 else idx + 1
-        if (target !in list.indices) return
-        val item = list.removeAt(idx)
-        list.add(target, item)
-        _cardConfigs.value = list
-        persistCardConfig()
+        viewModelScope.launch {
+            repo.settings.updateHomeCardsConfig { raw ->
+                val cards = parseCardConfig(raw).toMutableList()
+                val index = cards.indexOfFirst { it.id == id }
+                val target = index + if (up) -1 else 1
+                if (index < 0 || target !in cards.indices) raw
+                else {
+                    val card = cards.removeAt(index)
+                    cards.add(target, card)
+                    encodeCardConfig(cards)
+                }
+            }
+        }
     }
 
     // ---------- 日期 ----------
@@ -212,6 +145,7 @@ class HomeViewModel(
 
     /** 回到前台时调用：停在「今天」则跟随跨天刷新（与旧页 ON_RESUME 逻辑一致）。 */
     fun onResume() {
+        trendToday.value = LocalDate.now()
         viewModelScope.launch { repo.refreshEnergyTarget() }
         if (_followingToday.value && _selectedDate.value != LocalDate.now()) backToToday()
     }
@@ -256,7 +190,7 @@ class HomeViewModel(
         viewModelScope.launch {
             repo.quickAddFoodLog(kcal, name, dateKey, meal)
             _quickAddMeal.value = null
-            _messages.tryEmit("已入账 ${kcal.toInt()} kcal")
+            _messages.tryEmit("已入账 ${kcal.display()} kcal")
         }
     }
 
@@ -328,12 +262,11 @@ class HomeViewModel(
     }
 
     fun setShowWeight(show: Boolean) { _showWeight.value = show }
-    fun recordWeight(dateKey: String, kg: Double) {
-        viewModelScope.launch {
-            repo.setWeight(dateKey, kg)
-            _showWeight.value = false
-            _messages.tryEmit("已记录体重 $kg kg")
-        }
+    fun weightOn(date: String) = repo.observeWeightOn(date)
+
+    suspend fun recordWeight(dateKey: String, kg: Double) {
+        repo.setWeight(dateKey, kg)
+        _messages.tryEmit("已记录体重 ${kg.kg()}")
     }
 
     fun setShowQuickSheet(show: Boolean) { _showQuickSheet.value = show }
@@ -341,8 +274,23 @@ class HomeViewModel(
     /** 快速记录面板里「记饮食」的默认餐次（按当前时间推断）。 */
     fun inferMealNow(): String = Meals.inferNow()
 
-    companion object {
-        /** v3.4 默认配置的序列化值（四张卡全显、默认顺序），用作存量迁移的比对基准。 */
-        private const val LEGACY_DEFAULT_RAW = "budget:1,training:1,weight:1,trend:1"
-    }
 }
+
+private const val LEGACY_DEFAULT_RAW = "budget:1,training:1,weight:1,trend:1"
+private const val CUSTOM_CARDS_PREFIX = "custom|"
+
+private fun defaultCardConfigs() =
+    HomeCards.DEFAULT_ORDER.map { HomeCardConfig(it, visible = it == HomeCards.BUDGET) }
+
+internal fun parseCardConfig(raw: String): List<HomeCardConfig> {
+    if (raw.isBlank() || raw == LEGACY_DEFAULT_RAW) return defaultCardConfigs()
+    val parsed = raw.removePrefix(CUSTOM_CARDS_PREFIX).split(",").mapNotNull { part ->
+        val (id, value) = part.split(":", limit = 2).takeIf { it.size == 2 } ?: return@mapNotNull null
+        if (id !in HomeCards.DEFAULT_ORDER || value !in setOf("0", "1")) return@mapNotNull null
+        HomeCardConfig(id, visible = value == "1")
+    }.distinctBy { it.id }
+    return parsed + defaultCardConfigs().filter { card -> parsed.none { it.id == card.id } }
+}
+
+internal fun encodeCardConfig(cards: List<HomeCardConfig>): String =
+    cards.joinToString(",", prefix = CUSTOM_CARDS_PREFIX) { "${it.id}:${if (it.visible) 1 else 0}" }

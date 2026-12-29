@@ -58,7 +58,12 @@ data class CalendarPlanEntity(
  * 食物摄入日志：用户在某天吃了多少克某食物。
  * dateKey 格式 yyyy-MM-dd；同一天可有多条记录。
  */
-@Entity(tableName = "food_logs")
+@Entity(tableName = "food_logs", indices = [
+    Index(value = ["dateKey", "addedAt"]),
+    Index(value = ["dateKey", "meal", "addedAt"]),
+    Index(value = ["foodId", "addedAt", "id"]),
+    Index(value = ["batchId"])
+])
 data class FoodLogEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val dateKey: String,
@@ -110,7 +115,12 @@ data class MealTemplateWithItems(
  * 一次训练会话：点「开始训练」即建行，练完写 endedAt/durationSec。
  * 训练从此有历史，日历完成标记、Previous 内联、总结页都读这张表。
  */
-@Entity(tableName = "workout_sessions", indices = [Index(value = ["activeGuard"], unique = true)])
+@Entity(tableName = "workout_sessions", indices = [
+    Index(value = ["activeGuard"], unique = true),
+    Index(value = ["dateKey", "endedAt"]),
+    Index(value = ["endedAt", "parked", "startedAt"]),
+    Index(value = ["startedAt"])
+])
 data class WorkoutSessionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val planId: Long? = null,          // 来源计划（自由训练为 null）
@@ -129,7 +139,11 @@ data class WorkoutSessionEntity(
 )
 
 /** 训练组记录：会话内每个动作的每一组（重量/次数/是否完成）。 */
-@Entity(tableName = "workout_sets")
+@Entity(tableName = "workout_sets", indices = [
+    Index(value = ["sessionId", "sortOrder", "setIndex"]),
+    Index(value = ["sessionId", "exerciseInstanceId"]),
+    Index(value = ["exerciseId", "mode", "done", "sessionId", "setIndex"])
+])
 data class WorkoutSetEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val sessionId: Long,

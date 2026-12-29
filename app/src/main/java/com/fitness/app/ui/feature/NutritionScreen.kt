@@ -1,5 +1,8 @@
 package com.fitness.app.ui.feature
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.sizeIn
+
 import com.fitness.app.data.MealTarget
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarHost
@@ -112,7 +115,7 @@ fun NutritionScreen(
     val diary by diaryFlow.collectAsStateWithLifecycle(initialValue = null)
     val day = diary?.takeIf { it.date == dateKey }
     val logs = day?.logs.orEmpty()
-    val target = com.fitness.app.data.MealTarget(dateKey, Meals.inferNow())
+    val target = remember(dateKey) { MealTarget(dateKey, Meals.inferNow()) }
 
     val allFoods = remember(catalogStatus) { repo.allFoods() }
     val categories = remember(allFoods.size) { repo.foodCategories() }
@@ -124,11 +127,10 @@ fun NutritionScreen(
 
     // 搜索状态保存：返回本页不清空（v2.4 在动作搜索页修过的同款问题，这里补上）
     var query by rememberSaveable { mutableStateOf("") }
-    var searchResults by remember { mutableStateOf<List<Food>>(emptyList()) }
-    LaunchedEffect(query, allFoods.size) {
-        searchResults = if (query.isBlank()) emptyList()
-        else repo.searchFoods(query, limit = 50)
+    val page = catalogSearch(query, catalogStatus) {
+        repo.searchFoods(query, limit = 50)
     }
+    val searchResults = page.rows
     val listState = rememberLazyListState()
 
     var showTdeeDialog by remember { mutableStateOf(false) }
@@ -160,6 +162,7 @@ fun NutritionScreen(
             )
         }
 
+        item("target") { Text(mealLabel(target.date, target.meal), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.labelLarge) }
         item {
             Row(
                 modifier = Modifier
@@ -173,8 +176,8 @@ fun NutritionScreen(
                 Surface(
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp),
-                    shape = RoundedCornerShape(14.dp),
+                        .heightIn(min = 48.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(
                         if (searchFocused) 2.dp else 1.dp,
@@ -184,8 +187,8 @@ fun NutritionScreen(
                 ) {
                     Row(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 12.dp),
+                            .fillMaxWidth()
+                            .padding(start = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -220,7 +223,7 @@ fun NutritionScreen(
                         if (query.isNotEmpty()) {
                             IconButton(
                                 onClick = { query = "" },
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                             ) {
                                 Icon(
                                     Icons.Outlined.Close,
@@ -234,7 +237,7 @@ fun NutritionScreen(
                 Spacer(Modifier.width(8.dp))
                 FilledTonalButton(
                     onClick = { onNavigate(Destinations.Recipes.create(target)) },
-                    modifier = Modifier.height(48.dp)
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Text("食谱")
                 }
@@ -244,13 +247,14 @@ fun NutritionScreen(
         if (query.isNotBlank()) {
             item {
                 Text(
-                    text = "找到 ${searchResults.size} 个食物",
+                    text = if (page.pending) "正在搜索…" else page.label("食物"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                 )
             }
-            if (searchResults.isEmpty()) {
+            if (!page.pending && searchResults.isEmpty()) {
+                item { ClearSearchAction(onClick = { query = "" }) }
                 item {
                     EmptyState(
                         icon = Icons.Outlined.RestaurantMenu,
@@ -265,7 +269,7 @@ fun NutritionScreen(
                         onClick = {
                             onNavigate(
                                 Destinations.FoodDetail.create(
-                                    food.id, dateKey, Meals.inferNow()
+                                    food.id, target.date, target.meal
                                 )
                             )
                         },
@@ -319,7 +323,7 @@ fun NutritionScreen(
                 )
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(categories, key = { it.first }) { (cat, count) ->
                         CategoryPill(
@@ -377,7 +381,7 @@ fun NutritionScreen(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "${mealLogs.sumOf { it.energy }.toInt()} kcal" +
+                                    text = "${mealLogs.sumOf { it.energy }.kcal()}" +
                                         if (mealLogs.any { it.kind == FoodEntryKind.EnergyOnly }) " · 含仅热量" else "",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
