@@ -1,7 +1,6 @@
 package com.fitness.app.ui.viewmodel
 
 import android.content.Context
-import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.VibratorManager
 import androidx.lifecycle.ViewModel
@@ -10,7 +9,14 @@ import com.fitness.app.data.ExerciseRepository
 import com.fitness.app.data.local.PlanWithItems
 import com.fitness.app.data.local.WorkoutSessionEntity
 import com.fitness.app.data.local.WorkoutSetEntity
-import com.fitness.app.ui.feature.formatKg
+import com.fitness.app.data.RecordingNumber
+import com.fitness.app.data.SetField
+import com.fitness.app.data.SetMode
+import com.fitness.app.data.elapsedSeconds
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,7 +46,9 @@ data class SessionSummary(
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class TrainingViewModel(
     private val repo: ExerciseRepository,
-    private val appContext: Context
+    private val appContext: Context,
+    private val initialPlanId: Long = 0,
+    private val scheduleId: String? = null
 ) : ViewModel() {
 
     val plans: StateFlow<List<PlanWithItems>> = repo.observePlans()
@@ -53,13 +61,14 @@ class TrainingViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val sets: StateFlow<List<WorkoutSetEntity>> = activeSession
-        .flatMapLatest { s -> if (s == null) flowOf(emptyList()) else repo.observeSets(s.id) }
+        .map { it?.id }.distinctUntilChanged()
+        .flatMapLatest { id -> if (id == null) flowOf(emptyList()) else repo.observeSets(id) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    private val _prevMap = MutableStateFlow<Map<String, List<WorkoutSetEntity>>>(emptyMap())
-    val prevMap: StateFlow<Map<String, List<WorkoutSetEntity>>> = _prevMap.asStateFlow()
+    private val _prevMap = MutableStateFlow<Map<Pair<String, String>, List<WorkoutSetEntity>>>(emptyMap())
+    val prevMap: StateFlow<Map<Pair<String, String>, List<WorkoutSetEntity>>> = _prevMap.asStateFlow()
 
-    private val _selectedPlanId = MutableStateFlow(0L)
+    private val _selectedPlanId = MutableStateFlow(initialPlanId)
     val selectedPlanId: StateFlow<Long> = _selectedPlanId.asStateFlow()
 
     // ---- 总用时 ----
@@ -67,20 +76,29 @@ class TrainingViewModel(
     val totalSeconds: StateFlow<Long> = _totalSeconds.asStateFlow()
     private val _timerRunning = MutableStateFlow(false)
     val timerRunning: StateFlow<Boolean> = _timerRunning.asStateFlow()
-    private var accumulated = 0L
-    private var startedAtUi = 0L
-    private var timerSessionId = -1L
     private var timerJob: Job? = null
 
-    // ---- 组间歇 ----
     private val _restTotal = MutableStateFlow(90)
-    val restTotal: StateFlow<Int> = _restTotal.asStateFlow()
+    val restTotal = _restTotal.asStateFlow()
     private val _restRemaining = MutableStateFlow(0)
-    val restRemaining: StateFlow<Int> = _restRemaining.asStateFlow()
+    val restRemaining = _restRemaining.asStateFlow()
     private val _restRunning = MutableStateFlow(false)
-    val restRunning: StateFlow<Boolean> = _restRunning.asStateFlow()
-    private var restEndAt = 0L
-    private var restJob: Job? = null
+    val restRunning = _restRunning.asStateFlow()
+
+    private val commands = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+    val feedback = Channel<String>(Channel.UNLIMITED)
+    private val _emptyFinish = MutableStateFlow(false)
+    val emptyFinish = _emptyFinish.asStateFlow()
+    private val _starting = MutableStateFlow(false)
+    val starting = _starting.asStateFlow()
+    private val _removedExercise = MutableStateFlow<List<WorkoutSetEntity>>(emptyList())
+    val removedExercise = _removedExercise.asStateFlow()
+    private val unsavedFields = mutableSetOf<Pair<Long, SetField>>()
+    private val draftErrors = mutableSetOf<Pair<Long, SetField>>()
+
+    private fun enqueue(action: suspend () -> Unit) {
+        commands.trySend(action)
+    }
 
     // ---- 对话框状态 ----
     private val _showPicker = MutableStateFlow(false)
@@ -95,139 +113,89 @@ class TrainingViewModel(
     val confirmDeleteHistory: StateFlow<WorkoutSessionEntity?> = _confirmDeleteHistory.asStateFlow()
 
     init {
-        // 计划选择：消费跨页请求 + 选中项失效时回落到第一个计划（与旧页 LaunchedEffect(plans) 同逻辑）
+        viewModelScope.launch {
+            for (command in commands) {
+                try {
+                    command()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    android.util.Log.e("TrainingViewModel", "Workout update failed", error)
+                    feedback.send("训练记录保存失败，请重试")
+                }
+            }
+        }
         viewModelScope.launch {
             plans.collect { list ->
-                val requested = repo.consumeRequestedPlan()
-                when {
-                    requested != null && list.any { it.plan.id == requested } ->
-                        _selectedPlanId.value = requested
-                    list.isNotEmpty() && list.none { it.plan.id == _selectedPlanId.value } ->
-                        _selectedPlanId.value = list.first().plan.id
+                if (initialPlanId == 0L && list.isNotEmpty() && list.none { it.plan.id == _selectedPlanId.value }) {
+                    _selectedPlanId.value = list.first().plan.id
                 }
             }
         }
-        // 会话切换时初始化/复位总用时（与旧页 LaunchedEffect(session?.id) 同逻辑）
         viewModelScope.launch {
-            activeSession.collect { s ->
-                if (s != null && timerSessionId != s.id) {
-                    timerSessionId = s.id
-                    accumulated = ((System.currentTimeMillis() - s.startedAt) / 1000).coerceAtLeast(0)
-                    _totalSeconds.value = accumulated
-                    startedAtUi = SystemClock.elapsedRealtime()
-                    startTimerLoop()
-                }
-                if (s == null) {
-                    timerSessionId = -1L
-                    stopTimerLoop()
-                    accumulated = 0L
-                    _totalSeconds.value = 0L
+            var previousDeadline: Long? = null
+            activeSession.collect { session ->
+                timerJob?.cancel()
+                _timerRunning.value = session != null && session.pausedAt == null
+                val deadline = session?.restEndAt
+                val allowVibration = deadline != null &&
+                    (deadline > System.currentTimeMillis() || deadline == previousDeadline && _restRunning.value)
+                previousDeadline = deadline
+                timerJob = viewModelScope.launch {
+                    var alert = allowVibration
+                    do {
+                        val now = System.currentTimeMillis()
+                        _totalSeconds.value = session?.elapsedSeconds(now) ?: 0
+                        _restRemaining.value = (((deadline ?: now) - now + 999) / 1000)
+                            .coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+                        _restRunning.value = _restRemaining.value > 0
+                        if (!_restRunning.value && alert) {
+                            vibrateOnce()
+                            alert = false
+                        }
+                        if (session != null) delay(200)
+                    } while (session != null)
                 }
             }
         }
-        // Previous 数据：会话内每个动作的上次组记录
         viewModelScope.launch {
-            var lastIds: List<String>? = null
-            sets.collect { list ->
-                val s = activeSession.value ?: return@collect
-                val ids = list.map { it.exerciseId }.distinct()
-                if (ids.isEmpty() || ids == lastIds) return@collect
-                lastIds = ids
-                val map = mutableMapOf<String, List<WorkoutSetEntity>>()
-                ids.forEach { id -> map[id] = repo.previousSets(id, s.id) }
-                _prevMap.value = map
-            }
-        }
-    }
-
-    // ---------- 总用时 ----------
-    private fun startTimerLoop() {
-        timerJob?.cancel()
-        _timerRunning.value = true
-        timerJob = viewModelScope.launch {
-            while (true) {
-                _totalSeconds.value =
-                    accumulated + (SystemClock.elapsedRealtime() - startedAtUi) / 1000
-                delay(200L)
-            }
-        }
-    }
-
-    private fun stopTimerLoop() {
-        timerJob?.cancel()
-        timerJob = null
-        _timerRunning.value = false
-    }
-
-    fun toggleTimer() {
-        if (_timerRunning.value) {
-            accumulated = _totalSeconds.value
-            stopTimerLoop()
-        } else {
-            startedAtUi = SystemClock.elapsedRealtime()
-            startTimerLoop()
-        }
-    }
-
-    fun resetTimer() {
-        val s = activeSession.value ?: return
-        accumulated = ((System.currentTimeMillis() - s.startedAt) / 1000).coerceAtLeast(0)
-        _totalSeconds.value = accumulated
-        startedAtUi = SystemClock.elapsedRealtime()
-        startTimerLoop()
-    }
-
-    // ---------- 组间歇 ----------
-    private fun startRestLoop() {
-        restJob?.cancel()
-        _restRunning.value = true
-        restJob = viewModelScope.launch {
-            while (true) {
-                val remainMs = restEndAt - SystemClock.elapsedRealtime()
-                _restRemaining.value = ((remainMs + 999) / 1000).toInt().coerceAtLeast(0)
-                if (remainMs <= 0L) {
-                    _restRunning.value = false
-                    vibrateOnce()
-                    break
+            sets.map { rows -> rows.firstOrNull()?.sessionId to rows.map { it.exerciseId to it.mode }.distinct() }
+                .distinctUntilChanged().collect { (id, keys) ->
+                    _prevMap.value = if (id == null) emptyMap()
+                    else keys.associateWith { (exercise, mode) -> repo.previousSets(exercise, id, mode) }
                 }
-                delay(200L)
-            }
         }
     }
 
-    private fun stopRestLoop() {
-        restJob?.cancel()
-        restJob = null
-        _restRunning.value = false
+    private fun changeTimer(edit: (WorkoutSessionEntity, Long) -> WorkoutSessionEntity) {
+        val id = activeSession.value?.id ?: return
+        enqueue { repo.changeActiveSession(id, edit) }
     }
 
-    fun startRest() {
-        _restRemaining.value = _restTotal.value
-        restEndAt = SystemClock.elapsedRealtime() + _restTotal.value * 1000L
-        startRestLoop()
+    fun toggleTimer() = changeTimer { session, now ->
+        val paused = session.pausedAt
+        if (paused == null) session.copy(pausedAt = now)
+        else session.copy(pausedAt = null, pausedMillis = session.pausedMillis + (now - paused).coerceAtLeast(0))
     }
 
-    fun restPreset(secs: Int) {
-        _restTotal.value = secs
-        _restRemaining.value = secs
-        restEndAt = SystemClock.elapsedRealtime() + secs * 1000L
-        startRestLoop()
+    fun resetTimer() = changeTimer { session, now ->
+        session.copy(pausedAt = null, pausedMillis = (now - session.startedAt).coerceAtLeast(0))
     }
 
-    fun toggleRest() {
-        if (_restRunning.value) {
-            stopRestLoop()
-        } else {
-            if (_restRemaining.value <= 0) _restRemaining.value = _restTotal.value
-            restEndAt = SystemClock.elapsedRealtime() + _restRemaining.value * 1000L
-            startRestLoop()
-        }
+    fun restPreset(seconds: Int) {
+        _restTotal.value = seconds
+        changeTimer { session, now -> session.copy(restEndAt = now + seconds * 1000L) }
     }
 
-    fun resetRest() {
-        stopRestLoop()
-        _restRemaining.value = 0
+    fun extendRest(seconds: Int) = changeTimer { session, now ->
+        session.copy(restEndAt = maxOf(now, session.restEndAt ?: now) + seconds * 1000L)
     }
+
+    fun toggleRest() = changeTimer { session, now ->
+        session.copy(restEndAt = if ((session.restEndAt ?: 0) > now) null else now + _restTotal.value * 1000L)
+    }
+
+    fun resetRest() = changeTimer { session, _ -> session.copy(restEndAt = null) }
 
     /** 组间歇结束震动提醒（minSdk 31，直接用 VibratorManager）。 */
     private fun vibrateOnce() {
@@ -242,50 +210,131 @@ class TrainingViewModel(
         _selectedPlanId.value = id
     }
 
-    fun startFromPlan() {
-        val plan = plans.value.firstOrNull { it.plan.id == _selectedPlanId.value } ?: return
-        viewModelScope.launch { repo.startSessionFromPlan(plan) }
-    }
-
-    fun startFree() {
-        viewModelScope.launch { repo.startFreeSession() }
-    }
-
-    fun updateSet(set: WorkoutSetEntity) {
-        viewModelScope.launch { repo.updateSet(set) }
-    }
-
-    fun toggleDone(set: WorkoutSetEntity) {
-        viewModelScope.launch {
-            repo.updateSet(set.copy(done = !set.done))
-            if (!set.done) startRest()
+    private fun start(action: suspend () -> Unit) {
+        if (_starting.value || activeSession.value != null) return
+        _starting.value = true
+        enqueue {
+            try {
+                action()
+            } finally {
+                _starting.value = false
+            }
         }
     }
 
-    fun addSet(exerciseId: String) {
-        val s = activeSession.value ?: return
-        viewModelScope.launch { repo.addSetToExercise(s.id, exerciseId) }
+    fun startFromPlan() {
+        val plan = plans.value.firstOrNull { it.plan.id == _selectedPlanId.value } ?: return
+        start { repo.startSessionFromPlan(plan, scheduleId.takeIf { plan.plan.id == initialPlanId }) }
     }
 
-    fun removeExercise(exerciseId: String) {
-        val s = activeSession.value ?: return
-        viewModelScope.launch { repo.removeExerciseFromSession(s.id, exerciseId) }
+    fun startFree() = start { repo.startFreeSession() }
+
+    fun resumeParked(id: Long) = start { repo.resumeParkedSession(id) }
+
+    fun editSet(set: WorkoutSetEntity, field: SetField, text: String) {
+        val value = RecordingNumber.setValue(field, text)
+        val key = set.id to field
+        if (value == null) {
+            if (text.isBlank()) draftErrors.remove(key) else draftErrors.add(key)
+        } else {
+            draftErrors.remove(key)
+            enqueue {
+                unsavedFields.add(key)
+                repo.editSet(set.sessionId, set.id, field, value)
+                unsavedFields.remove(key)
+            }
+        }
     }
 
-    fun addExercise(exerciseId: String) {
+    fun toggleDone(set: WorkoutSetEntity) {
+        if (!set.done && draftErrors.any { it.first == set.id }) {
+            feedback.trySend("请先修正这组的输入")
+            return
+        }
+        enqueue {
+            if (!set.done && unsavedFields.any { it.first == set.id }) {
+                feedback.send("这组有未保存的输入，请重新编辑后重试")
+                return@enqueue
+            }
+            if (!repo.setDone(set.sessionId, set.id, !set.done, _restTotal.value))
+                feedback.send("请填写有效的次数或秒数，并停止组内计时")
+        }
+    }
+
+    fun toggleSetTimer(set: WorkoutSetEntity) {
+        enqueue { repo.toggleSetTimer(set.sessionId, set.id) }
+    }
+
+    fun addSet(instanceId: Int) {
         val s = activeSession.value ?: return
-        viewModelScope.launch { repo.addExerciseToSession(s.id, exerciseId) }
+        enqueue { repo.addSetToExercise(s.id, instanceId) }
+    }
+
+    fun removeSet(set: WorkoutSetEntity) {
+        draftErrors.removeAll { it.first == set.id }
+        enqueue {
+            repo.removeSet(set.sessionId, set.id)
+            unsavedFields.removeAll { it.first == set.id }
+        }
+    }
+
+    fun removeExercise(instanceId: Int, undoable: Boolean) {
+        val s = activeSession.value ?: return
+        sets.value.filter { it.exerciseInstanceId == instanceId }.forEach { set ->
+            draftErrors.removeAll { it.first == set.id }
+        }
+        enqueue {
+            val removed = repo.removeExerciseFromSession(s.id, instanceId)
+            val removedIds = removed.map { it.id }.toSet()
+            unsavedFields.removeAll { it.first in removedIds }
+            if (undoable) _removedExercise.value = removed
+        }
+    }
+
+    fun clearRemovedExercise() { _removedExercise.value = emptyList() }
+
+    fun restoreExercise(rows: List<WorkoutSetEntity>) {
+        val id = rows.firstOrNull()?.sessionId ?: return
+        enqueue { repo.restoreExercise(id, rows) }
+    }
+
+    fun addExercise(exerciseId: String, mode: SetMode) {
+        val s = activeSession.value ?: return
+        if (!_showPicker.value) return
+        _showPicker.value = false
+        enqueue { repo.addExerciseToSession(s.id, exerciseId, mode) }
     }
 
     fun finish() {
         val s = activeSession.value ?: return
-        val currentSets = sets.value
-        val duration = _totalSeconds.value
-        viewModelScope.launch {
-            _summary.value = buildSummary(s, currentSets, duration)
-            repo.finishSession(s, duration)
+        if (draftErrors.isNotEmpty()) {
+            feedback.trySend("请先修正训练组的输入")
+            return
+        }
+        // Every valid draft is enqueued as it is entered. Finish runs after all of them.
+        enqueue {
+            if (unsavedFields.isNotEmpty()) {
+                feedback.send("有训练输入未保存，请重新编辑后再完成训练")
+                return@enqueue
+            }
+            val finished = repo.finishSession(s.id)
+            if (finished == null) {
+                if (_summary.value?.session?.id == s.id) return@enqueue
+                if (repo.sessionSets(s.id).none { it.done }) _emptyFinish.value = true
+                else feedback.send("请检查已完成组的次数或秒数")
+            } else {
+                val done = finished.sets.filter { it.done }
+                _summary.value = SessionSummary(
+                    finished.session, finished.session.durationSec,
+                    done.filter { it.mode == SetMode.REPS.name }.sumOf { it.weightKg * it.reps },
+                    done.size, finished.sets.size, finished.session.records.lines().filter { it.isNotBlank() }
+                )
+                draftErrors.clear()
+            }
         }
     }
+
+    fun dismissEmptyFinish() { _emptyFinish.value = false }
 
     fun dismissSummary() {
         _summary.value = null
@@ -297,27 +346,6 @@ class TrainingViewModel(
             repo.saveSessionAsPlan(s, name)
             _summary.value = null
         }
-    }
-
-    private suspend fun buildSummary(
-        session: WorkoutSessionEntity,
-        sets: List<WorkoutSetEntity>,
-        durationSec: Long
-    ): SessionSummary {
-        val done = sets.filter { it.done }
-        val volume = done.sumOf { it.weightKg * it.reps }
-        val prs = mutableListOf<String>()
-        sets.groupBy { it.exerciseId }.forEach { (exerciseId, exSets) ->
-            val best = exSets.filter { it.done }.maxOfOrNull { it.weightKg } ?: 0.0
-            if (best > 0) {
-                val prevBest = repo.bestWeightBefore(exerciseId, session.id) ?: 0.0
-                if (prevBest > 0 && best > prevBest) {
-                    val name = exSets.first().exerciseName
-                    prs.add("$name 新纪录 ${formatKg(best)} kg（原 ${formatKg(prevBest)} kg）")
-                }
-            }
-        }
-        return SessionSummary(session, durationSec, volume, done.size, sets.size, prs)
     }
 
     // ---------- 对话框 ----------
@@ -339,8 +367,14 @@ class TrainingViewModel(
 
     fun confirmAbandonSession() {
         val s = activeSession.value ?: return
-        viewModelScope.launch { repo.deleteSession(s.id) }
-        _confirmAbandon.value = false
+        enqueue {
+            if (activeSession.value?.id == s.id && repo.discardActiveSession(s.id)) {
+                draftErrors.clear()
+                unsavedFields.clear()
+                _confirmAbandon.value = false
+                _emptyFinish.value = false
+            }
+        }
     }
 
     fun requestDeleteHistory(session: WorkoutSessionEntity) {
@@ -353,8 +387,7 @@ class TrainingViewModel(
 
     fun confirmDeleteHistorySession() {
         val s = _confirmDeleteHistory.value ?: return
-        viewModelScope.launch { repo.deleteSession(s.id) }
-        _confirmDeleteHistory.value = null
+        enqueue { repo.deleteSession(s.id); _confirmDeleteHistory.value = null }
     }
 
     /** 历史详情的组记录（对话框打开时一次性加载）。 */

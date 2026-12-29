@@ -60,8 +60,14 @@ interface PlanDao {
     @Insert
     suspend fun insertItem(item: PlanItemEntity): Long
 
-    @Update
-    suspend fun updateItem(item: PlanItemEntity)
+    @Query("UPDATE plan_items SET sets = :sets WHERE id = :id")
+    suspend fun updateItemSets(id: Long, sets: Int)
+
+    @Query("UPDATE plan_items SET reps = :target WHERE id = :id")
+    suspend fun updateItemTarget(id: Long, target: String)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM plans WHERE id = :id)")
+    suspend fun exists(id: Long): Boolean
 
     @Query("DELETE FROM plan_items WHERE id = :itemId")
     suspend fun deleteItem(itemId: Long)
@@ -103,6 +109,9 @@ interface FoodLogDao {
     @Query("SELECT * FROM food_logs ORDER BY addedAt DESC LIMIT :limit")
     suspend fun recent(limit: Int = 300): List<FoodLogEntity>
 
+    @Query("SELECT amountGram FROM food_logs WHERE foodId = :foodId AND amountGram BETWEEN 0.1 AND 5000 ORDER BY addedAt DESC, id DESC LIMIT 1")
+    suspend fun lastFoodAmount(foodId: String): Double?
+
     /** 全部记录（趋势统计按天聚合用）。 */
     @Query("SELECT * FROM food_logs ORDER BY dateKey ASC, addedAt ASC")
     fun observeAll(): Flow<List<FoodLogEntity>>
@@ -112,6 +121,24 @@ interface FoodLogDao {
 
     @Update
     suspend fun update(entity: FoodLogEntity)
+
+    @Query("SELECT * FROM food_logs WHERE id = :id")
+    suspend fun get(id: Long): FoodLogEntity?
+
+    @Query("DELETE FROM food_logs WHERE batchId = :id")
+    suspend fun deleteBatch(id: String): Int
+
+    @Query("SELECT * FROM meal_operations WHERE id = :id")
+    suspend fun getOperation(id: String): MealOperationEntity?
+
+    @Query("UPDATE meal_operations SET count = 0 WHERE id = :id")
+    suspend fun markOperationUndone(id: String)
+
+    @Query("DELETE FROM food_logs WHERE dateKey = :date AND meal = :meal")
+    suspend fun deleteMeal(date: String, meal: String)
+
+    @Insert
+    suspend fun recordOperation(operation: MealOperationEntity)
 
     @Query("DELETE FROM food_logs WHERE id = :id")
     suspend fun remove(id: Long)
@@ -128,6 +155,9 @@ interface MealTemplateDao {
     @Transaction
     @Query("SELECT * FROM meal_templates ORDER BY createdAt DESC")
     fun observeAll(): Flow<List<MealTemplateWithItems>>
+
+    @Query("SELECT id FROM meal_templates WHERE operationId = :id")
+    suspend fun getByOperation(id: String): Long?
 
     @Insert
     suspend fun insertTemplate(entity: MealTemplateEntity): Long
@@ -148,8 +178,11 @@ interface WorkoutDao {
     fun observeSessions(): Flow<List<WorkoutSessionEntity>>
 
     /** 进行中的会话（endedAt 为空）至多一条，训练页靠它恢复现场。 */
-    @Query("SELECT * FROM workout_sessions WHERE endedAt IS NULL ORDER BY startedAt DESC LIMIT 1")
+    @Query("SELECT * FROM workout_sessions WHERE endedAt IS NULL AND parked = 0 ORDER BY startedAt DESC LIMIT 1")
     fun observeActiveSession(): Flow<WorkoutSessionEntity?>
+
+    @Query("SELECT * FROM workout_sessions WHERE endedAt IS NULL AND parked = 0 LIMIT 1")
+    suspend fun getActiveSession(): WorkoutSessionEntity?
 
     @Query("SELECT * FROM workout_sessions WHERE id = :id")
     suspend fun getSession(id: Long): WorkoutSessionEntity?
@@ -172,8 +205,23 @@ interface WorkoutDao {
     @Insert
     suspend fun insertSet(entity: WorkoutSetEntity): Long
 
-    @Update
-    suspend fun updateSet(entity: WorkoutSetEntity)
+    @Query("SELECT * FROM workout_sets WHERE id = :id")
+    suspend fun getSet(id: Long): WorkoutSetEntity?
+
+    @Query("UPDATE workout_sets SET weightKg = :weight WHERE id = :id")
+    suspend fun updateWeight(id: Long, weight: Double)
+
+    @Query("UPDATE workout_sets SET reps = :reps WHERE id = :id")
+    suspend fun updateReps(id: Long, reps: Int)
+
+    @Query("UPDATE workout_sets SET durationSec = :seconds WHERE id = :id")
+    suspend fun updateDuration(id: Long, seconds: Int)
+
+    @Query("UPDATE workout_sets SET done = :done WHERE id = :id")
+    suspend fun updateDone(id: Long, done: Boolean)
+
+    @Query("UPDATE workout_sets SET timerStartedAt = :startedAt WHERE id = :id")
+    suspend fun updateSetTimer(id: Long, startedAt: Long?)
 
     @Query("DELETE FROM workout_sets WHERE id = :id")
     suspend fun deleteSet(id: Long)
@@ -181,8 +229,8 @@ interface WorkoutDao {
     @Query("DELETE FROM workout_sets WHERE sessionId = :sessionId")
     suspend fun deleteSetsBySession(sessionId: Long)
 
-    @Query("DELETE FROM workout_sets WHERE sessionId = :sessionId AND exerciseId = :exerciseId")
-    suspend fun deleteSetsByExercise(sessionId: Long, exerciseId: String)
+    @Query("DELETE FROM workout_sets WHERE sessionId = :sessionId AND exerciseInstanceId = :instanceId")
+    suspend fun deleteSetsByExercise(sessionId: Long, instanceId: Int)
 
     /**
      * 某动作在指定会话之前的最近一次已完成会话里的组记录（Previous 内联/预填用）。
@@ -191,27 +239,35 @@ interface WorkoutDao {
     @Query(
         """
         SELECT * FROM workout_sets
-        WHERE exerciseId = :exerciseId
+        WHERE exerciseId = :exerciseId AND done = 1 AND mode = :mode
           AND sessionId = (
               SELECT ws.sessionId FROM workout_sets ws
               JOIN workout_sessions s ON s.id = ws.sessionId
-              WHERE ws.exerciseId = :exerciseId AND s.endedAt IS NOT NULL AND s.id != :excludeSessionId
-              ORDER BY s.startedAt DESC LIMIT 1
+              WHERE ws.exerciseId = :exerciseId AND ws.done = 1 AND ws.mode = :mode AND s.endedAt IS NOT NULL AND s.id != :excludeSessionId AND s.endedAt <= (SELECT startedAt FROM workout_sessions WHERE id = :excludeSessionId)
+              ORDER BY s.endedAt DESC, s.id DESC LIMIT 1
           )
         ORDER BY setIndex ASC
         """
     )
-    suspend fun previousSets(exerciseId: String, excludeSessionId: Long): List<WorkoutSetEntity>
+    suspend fun previousSets(exerciseId: String, excludeSessionId: Long, mode: String): List<WorkoutSetEntity>
 
     /** 某动作的历史最大重量（PR 判定用，不含指定会话）。 */
     @Query(
         """
         SELECT MAX(ws.weightKg) FROM workout_sets ws
         JOIN workout_sessions s ON s.id = ws.sessionId
-        WHERE ws.exerciseId = :exerciseId AND ws.done = 1 AND s.endedAt IS NOT NULL AND s.id != :excludeSessionId
+        WHERE ws.exerciseId = :exerciseId AND ws.mode = 'REPS' AND ws.done = 1 AND s.endedAt IS NOT NULL AND s.id != :excludeSessionId AND s.endedAt <= (SELECT startedAt FROM workout_sessions WHERE id = :excludeSessionId)
         """
     )
     suspend fun bestWeightBefore(exerciseId: String, excludeSessionId: Long): Double?
+
+    @Query("""
+        SELECT MAX(ws.durationSec) FROM workout_sets ws
+        JOIN workout_sessions s ON s.id = ws.sessionId
+        WHERE ws.exerciseId = :exerciseId AND ws.done = 1 AND ws.mode = 'DURATION'
+        AND s.endedAt IS NOT NULL AND s.id != :excludeSessionId AND s.endedAt <= (SELECT startedAt FROM workout_sessions WHERE id = :excludeSessionId)
+    """)
+    suspend fun bestDurationBefore(exerciseId: String, excludeSessionId: Long): Int?
 }
 
 @Dao
@@ -264,4 +320,16 @@ interface UserRecipeDao {
 
     @Query("DELETE FROM user_recipe_items WHERE recipeId = :recipeId")
     suspend fun deleteItems(recipeId: Long)
+}
+
+@Dao
+interface EnergyTargetDao {
+    @Query("SELECT * FROM energy_targets ORDER BY effectiveDate")
+    fun observeAll(): Flow<List<EnergyTargetEntity>>
+
+    @Query("SELECT * FROM energy_targets WHERE effectiveDate <= :date ORDER BY effectiveDate DESC LIMIT 1")
+    suspend fun effectiveOn(date: String): EnergyTargetEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: EnergyTargetEntity)
 }

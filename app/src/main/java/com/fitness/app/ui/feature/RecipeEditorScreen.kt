@@ -1,5 +1,6 @@
 package com.fitness.app.ui.feature
 
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -53,7 +54,9 @@ import com.fitness.app.data.model.Recipe
 import com.fitness.app.data.model.RecipeIngredient
 import com.fitness.app.ui.common.EmptyState
 import com.fitness.app.ui.theme.CardShape
-import kotlinx.coroutines.delay
+import com.fitness.app.data.RecordingNumber
+import com.fitness.app.data.RecipeSaveResult
+import androidx.compose.ui.text.input.ImeAction
 import kotlinx.coroutines.launch
 
 private val EDITOR_CATEGORIES = listOf("增肌", "减脂", "家常")
@@ -84,19 +87,14 @@ fun RecipeEditorScreen(
     onDone: () -> Unit
 ) {
     val isNew = recipeId == "new"
-    val allRecipes by repo.observeAllRecipes()
-        .collectAsStateWithLifecycle(initialValue = repo.recipes())
-    val existing = if (isNew) null else allRecipes.firstOrNull { it.id == recipeId }
-    var waited by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        delay(800)
-        waited = true
-    }
+    val flow = remember(repo) { repo.observeAllRecipes() }
+    val allRecipes by flow.collectAsStateWithLifecycle(initialValue = null)
+    val existing = if (isNew) null else allRecipes?.firstOrNull { it.id == recipeId }
 
     when {
         isNew -> RecipeEditorForm(repo, null, onBack, onDone)
         existing != null -> RecipeEditorForm(repo, existing, onBack, onDone)
-        !waited -> Scaffold(
+        allRecipes == null -> Scaffold(
             topBar = {
                 TopAppBar(
                     title = { Text("编辑食谱", fontWeight = FontWeight.SemiBold) },
@@ -171,22 +169,25 @@ private fun RecipeEditorForm(
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    val searchResults = remember(foodQuery) {
+    val catalogStatus = repo.catalogs.collectAsState().value[ExerciseRepository.Catalog.Foods]
+    val searchResults = remember(foodQuery, catalogStatus) {
         val q = foodQuery.trim()
         if (q.isEmpty()) emptyList()
         else repo.allFoods().filter { it.name.contains(q) }.take(15)
     }
 
-    // 当前表单拼出的食谱草稿：营养预览、保存都用它
+    val grams = ingredients.map { RecordingNumber.grams(it.gramText) }
+    val badRow = ingredients.indices.firstOrNull { grams[it] == null || repo.foodById(ingredients[it].foodId) == null }
+    val minutes = RecordingNumber.integer(minutesText, 0, 1440)
+    // Invalid rows stay visible and prevent saving the entire recipe.
     val draft = Recipe(
         id = initial?.id ?: "new",
         title = title.trim(),
         category = category,
-        minutes = minutesText.toIntOrNull() ?: 0,
+        minutes = minutes ?: 0,
         tags = tagsText.split("，", ",").map { it.trim() }.filter { it.isNotEmpty() },
-        ingredients = ingredients.mapNotNull { st ->
-            st.gramText.toDoubleOrNull()?.takeIf { it > 0 }
-                ?.let { RecipeIngredient(st.foodId, it, st.noteText.trim()) }
+        ingredients = if (badRow != null) emptyList() else ingredients.mapIndexed { index, row ->
+            RecipeIngredient(row.foodId, requireNotNull(grams[index]), row.noteText.trim())
         },
         steps = stepsText.lines().map { it.trim() }.filter { it.isNotEmpty() },
         editable = true
@@ -224,14 +225,21 @@ private fun RecipeEditorForm(
                         onClick = {
                             when {
                                 draft.title.isEmpty() -> error = "先给食谱起个名字"
+                                badRow != null -> error = "请检查第 ${badRow + 1} 项食材及其可食部重量"
+                                minutesText.isNotBlank() && minutes == null -> error = "时间须为 0–1440 分钟"
                                 draft.ingredients.isEmpty() -> error = "至少加一样食材，并填好克数"
                                 !saving -> {
                                     error = null
                                     saving = true
                                     scope.launch {
-                                        repo.saveUserRecipe(draft)
+                                        val result = repo.saveUserRecipe(draft)
                                         saving = false
-                                        onDone()
+                                        when (result) {
+                                            is RecipeSaveResult.Saved -> onDone()
+                                            RecipeSaveResult.Missing -> error = "食谱已被删除"
+                                            RecipeSaveResult.ValidationFailed -> error = "请检查食材和克数"
+                                            RecipeSaveResult.WriteFailed -> error = "保存失败，请重试"
+                                        }
                                     }
                                 }
                             }
@@ -333,10 +341,11 @@ private fun RecipeEditorForm(
                         Spacer(Modifier.width(8.dp))
                         OutlinedTextField(
                             value = st.gramText,
-                            onValueChange = { st.gramText = it },
+                            onValueChange = { st.gramText = it.take(16) },
+                            isError = RecordingNumber.grams(st.gramText) == null || repo.foodById(st.foodId) == null,
                             suffix = { Text("克") },
                             singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
                             modifier = Modifier.width(104.dp)
                         )
                         IconButton(onClick = { ingredients.remove(st) }) {

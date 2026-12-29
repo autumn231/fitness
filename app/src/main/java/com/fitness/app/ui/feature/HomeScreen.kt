@@ -1,5 +1,9 @@
 package com.fitness.app.ui.feature
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import com.fitness.app.data.FoodEntryKind
+import com.fitness.app.data.kind
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -66,10 +70,22 @@ fun HomeScreen(
     onNavigate: (String) -> Unit
 ) {
     val vm: HomeViewModel = viewModel(factory = repoViewModelFactory { HomeViewModel(repo) })
+    val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
     val selectedDate by vm.selectedDate.collectAsStateWithLifecycle()
-    val logs by vm.logs.collectAsStateWithLifecycle()
+    val diary by vm.diary.collectAsStateWithLifecycle()
+    val day = diary.takeIf { it.loaded && it.date == DateKeys.of(selectedDate) }
+    val logs = day?.logs.orEmpty()
+    val batch by vm.undoBatch.collectAsStateWithLifecycle()
+    LaunchedEffect(batch) {
+        batch?.let { (id, count) ->
+            if (snackbar.showSnackbar("已复制 $count 条记录", "撤销") == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                vm.undoBatch(id)
+            }
+            vm.dismissBatch()
+        }
+    }
     val summary by vm.daySummary.collectAsStateWithLifecycle()
     val trends by vm.trends.collectAsStateWithLifecycle()
     val tdeeOverride by vm.tdeeOverride.collectAsStateWithLifecycle()
@@ -174,14 +190,13 @@ fun HomeScreen(
                 cardConfigs.filter { it.visible }.forEach { cfg ->
                     when (cfg.id) {
                         HomeCards.BUDGET -> item(key = "card_budget") {
-                            BudgetCard(
-                                budget = summary.budget,
-                                intake = summary.intake,
-                                burn = summary.burn,
-                                remaining = summary.remaining,
-                                protein = summary.protein,
-                                carbs = summary.carbs,
-                                fat = summary.fat,
+                            if (day == null) Text("正在读取饮食记录…", modifier = Modifier.padding(16.dp))
+                            else BudgetCard(
+                                energy = day.energy,
+                                historical = !isToday,
+                                protein = logs.sumOf { it.protein },
+                                carbs = logs.sumOf { it.carbs },
+                                fat = logs.sumOf { it.fat },
                                 onClick = { vm.setShowTdee(true) }
                             )
                         }
@@ -211,10 +226,13 @@ fun HomeScreen(
                 val mealLogs = logs.filter { it.meal == meal }
                     .sortedBy { it.addedAt }
                 item(key = "meal_$meal") {
+                    if (mealLogs.any { it.kind == FoodEntryKind.EnergyOnly }) {
+                        Text("$meal 合计含仅热量条目", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.labelSmall)
+                    }
                     MealSectionHeader(
                         meal = meal,
                         subtotalKcal = mealLogs.sumOf { it.energy },
-                        recommended = Meals.recommendedRange(meal, summary.budget),
+                        recommended = Meals.recommendedRange(meal, (day?.energy?.target ?: 0)),
                         hasLogs = mealLogs.isNotEmpty(),
                         onAdd = {
                             onNavigate(Destinations.AddFood.create(dateKey, Meals.ALL.indexOf(meal)))
@@ -238,7 +256,7 @@ fun HomeScreen(
                         DiaryLogRow(
                             log = log,
                             onClick = { vm.openEditLog(log) },
-                            onDelete = { vm.deleteLog(log) },
+                            onDelete = { scope.launch { deleteDiaryLog(repo, log, snackbar) } },
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp)
                         )
                     }
@@ -289,11 +307,7 @@ fun HomeScreen(
 
     // ---- 对话框 ----
     editLog?.let { log ->
-        EditGramsDialog(
-            log = log,
-            onDismiss = { vm.dismissEditLog() },
-            onConfirm = { grams -> vm.confirmEditLog(grams) }
-        )
+        DiaryEditDialog(repo, log, snackbar, vm::dismissEditLog)
     }
     quickAddMeal?.let { meal ->
         QuickAddDialog(

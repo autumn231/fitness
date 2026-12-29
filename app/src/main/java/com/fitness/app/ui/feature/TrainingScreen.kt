@@ -1,6 +1,13 @@
 package com.fitness.app.ui.feature
 
-import android.widget.Toast
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.fitness.app.data.local.WorkoutSetEntity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,6 +21,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
@@ -59,11 +68,14 @@ import com.fitness.app.ui.viewmodel.repoViewModelFactory
 @Composable
 fun TrainingScreen(
     repo: ExerciseRepository,
-    onNavigate: (String) -> Unit
+    onNavigate: (String) -> Unit,
+    planId: Long = 0,
+    scheduleId: String? = null,
+    onBack: (() -> Unit)? = null
 ) {
     val appContext = LocalContext.current.applicationContext
     val vm: TrainingViewModel = viewModel(
-        factory = repoViewModelFactory { TrainingViewModel(repo, appContext) }
+        factory = repoViewModelFactory { TrainingViewModel(repo, appContext, planId, scheduleId) }
     )
 
     val plans by vm.plans.collectAsStateWithLifecycle()
@@ -83,20 +95,44 @@ fun TrainingScreen(
     val confirmAbandon by vm.confirmAbandon.collectAsStateWithLifecycle()
     val confirmDeleteHistory by vm.confirmDeleteHistory.collectAsStateWithLifecycle()
 
+    val starting by vm.starting.collectAsStateWithLifecycle()
+    val emptyFinish by vm.emptyFinish.collectAsStateWithLifecycle()
+    val removed by vm.removedExercise.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    var removeGroup by remember { mutableStateOf<WorkoutSetEntity?>(null) }
+    var removeInstance by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(vm) {
+        for (message in vm.feedback) snackbar.showSnackbar(message)
+    }
+    LaunchedEffect(removed) {
+        if (removed.isNotEmpty()) {
+            if (snackbar.showSnackbar("已移除动作", "撤销") == SnackbarResult.ActionPerformed) {
+                vm.restoreExercise(removed)
+            }
+            vm.clearRemovedExercise()
+        }
+    }
+
     val currentPlan = plans.firstOrNull { it.plan.id == selectedPlanId }
 
     val groupedSets = remember(sets) {
-        sets.groupBy { it.exerciseId }
+        sets.groupBy { it.exerciseInstanceId }
             .entries.sortedBy { e -> e.value.minOf { it.sortOrder } }
             .map { (exerciseId, list) -> exerciseId to list.sortedBy { it.setIndex } }
     }
     val doneCount = sets.count { it.done }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
                 title = { Text("训练", fontWeight = FontWeight.SemiBold) },
+                navigationIcon = {
+                    onBack?.let { back ->
+                        IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+                    }
+                },
                 actions = {
                     TextButton(onClick = { onNavigate(Destinations.Calendar.route) }) {
                         Text("日历")
@@ -117,6 +153,13 @@ fun TrainingScreen(
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = vm::toggleRest) {
+                                Text(if (restRunning) "休息 ${restRemaining} 秒 · 跳过" else "休息 ${restTotal} 秒")
+                            }
+                            TextButton(onClick = { vm.extendRest(15) }) { Text("+15s") }
+                            TextButton(onClick = { vm.extendRest(30) }) { Text("+30s") }
+                        }
                         Button(
                             onClick = { vm.finish() },
                             modifier = Modifier.fillMaxWidth()
@@ -174,7 +217,7 @@ fun TrainingScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = { vm.startFromPlan() },
-                            enabled = currentPlan != null && currentPlan.items.isNotEmpty(),
+                            enabled = !starting && currentPlan != null && currentPlan.items.isNotEmpty(),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(Icons.Filled.PlayArrow, contentDescription = null)
@@ -183,6 +226,7 @@ fun TrainingScreen(
                         }
                         OutlinedButton(
                             onClick = { vm.startFree() },
+                            enabled = !starting,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("空白训练（自由加动作）")
@@ -191,6 +235,11 @@ fun TrainingScreen(
                 }
 
                 // ---------- 历史 ----------
+                items(allSessions.filter { it.parked && it.endedAt == null }, key = { "parked_${it.id}" }) { draft ->
+                    OutlinedButton(onClick = { vm.resumeParked(draft.id) }, enabled = !starting) {
+                        Text("恢复训练草稿 · ${draft.dateKey} · ${draft.planName.ifBlank { "自由训练" }}")
+                    }
+                }
                 val history = allSessions.filter { it.endedAt != null }
                 item {
                     Text(
@@ -230,17 +279,6 @@ fun TrainingScreen(
                         onReset = { vm.resetTimer() }
                     )
                 }
-                item {
-                    RestTimerCard(
-                        total = restTotal,
-                        remaining = restRemaining,
-                        running = restRunning,
-                        onPreset = { vm.restPreset(it) },
-                        onToggle = { vm.toggleRest() },
-                        onReset = { vm.resetRest() }
-                    )
-                }
-
                 if (groupedSets.isEmpty()) {
                     item {
                         EmptyState(
@@ -251,33 +289,28 @@ fun TrainingScreen(
                         )
                     }
                 }
-                groupedSets.forEach { (exerciseId, exSets) ->
-                    item(key = "ex_$exerciseId") {
+                groupedSets.forEach { (instanceId, exSets) ->
+                    item(key = "ex_$instanceId") {
+                        val exerciseId = exSets.first().exerciseId
                         val ex = repo.byId(exerciseId)
                         ExerciseSetCard(
                             name = ex?.displayName() ?: exSets.first().exerciseName,
                             subtitle = ex?.subtitle() ?: "",
                             imagePath = ex?.image ?: "",
                             sets = exSets,
-                            previous = prevMap[exerciseId] ?: emptyList(),
+                            previous = prevMap[exerciseId to exSets.first().mode] ?: emptyList(),
                             onOpenDetail = {
                                 onNavigate(Destinations.Exercise.create(exerciseId))
                             },
-                            onUpdateSet = { vm.updateSet(it) },
-                            onToggleDone = { set ->
-                                // 勾完一组会自动开始组间歇倒计时，给个明确提示，
-                                // 不然计时卡在列表顶部、滑下去就看不见
-                                if (!set.done) {
-                                    Toast.makeText(
-                                        appContext,
-                                        "这组完成，休息 $restTotal 秒",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                                vm.toggleDone(set)
-                            },
-                            onAddSet = { vm.addSet(exerciseId) },
-                            onRemoveExercise = { vm.removeExercise(exerciseId) }
+                            onUpdateSet = vm::editSet,
+                            onTimer = vm::toggleSetTimer,
+                            onDeleteDoneSet = { removeGroup = it },
+                            onToggleDone = vm::toggleDone,
+                            onAddSet = { vm.addSet(instanceId) },
+                            onRemoveExercise = {
+                                if (exSets.any { it.done }) removeInstance = instanceId
+                                else vm.removeExercise(instanceId, undoable = true)
+                            }
                         )
                     }
                 }
@@ -301,7 +334,7 @@ fun TrainingScreen(
         ExercisePickerDialog(
             repo = repo,
             onDismiss = { vm.setShowPicker(false) },
-            onPick = { exerciseId -> vm.addExercise(exerciseId) }
+            onPick = vm::addExercise
         )
     }
 
@@ -324,10 +357,23 @@ fun TrainingScreen(
         )
     }
 
-    if (confirmAbandon && session != null) {
+    removeGroup?.let { group ->
+        ConfirmTrainingRemoval("删除已完成组？", "此组成绩将从本次训练和总结中移除。", { removeGroup = null }) {
+            vm.removeSet(group)
+            removeGroup = null
+        }
+    }
+    removeInstance?.let { instance ->
+        ConfirmTrainingRemoval("移除含已完成组的动作？", "该动作实例的所有组及成绩都会删除。", { removeInstance = null }) {
+            vm.removeExercise(instance, undoable = false)
+            removeInstance = null
+        }
+    }
+
+    if ((confirmAbandon || emptyFinish) && session != null) {
         AlertDialog(
-            onDismissRequest = { vm.setConfirmAbandon(false) },
-            title = { Text("放弃这次训练？") },
+            onDismissRequest = { vm.setConfirmAbandon(false); vm.dismissEmptyFinish() },
+            title = { Text(if (emptyFinish) "还没有完成任何组" else "放弃这次训练？") },
             text = { Text("这次训练的全部组记录都会删除，无法恢复。") },
             confirmButton = {
                 TextButton(onClick = { vm.confirmAbandonSession() }) {
@@ -335,7 +381,7 @@ fun TrainingScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { vm.setConfirmAbandon(false) }) { Text("继续训练") }
+                TextButton(onClick = { vm.setConfirmAbandon(false); vm.dismissEmptyFinish() }) { Text("继续训练") }
             }
         )
     }
@@ -355,4 +401,15 @@ fun TrainingScreen(
             }
         )
     }
+}
+
+@Composable
+private fun ConfirmTrainingRemoval(title: String, message: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(message) },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("删除") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
 }

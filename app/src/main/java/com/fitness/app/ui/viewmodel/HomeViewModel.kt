@@ -3,6 +3,10 @@ package com.fitness.app.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fitness.app.data.DateKeys
+import com.fitness.app.data.DayDiaryUiState
+import com.fitness.app.data.MealTarget
+import kotlinx.coroutines.flow.onStart
+import java.util.UUID
 import com.fitness.app.data.ExerciseRepository
 import com.fitness.app.data.Meals
 import com.fitness.app.data.TrendConclusion
@@ -50,13 +54,9 @@ data class HomeCardConfig(val id: String, val visible: Boolean)
 
 /** 选中日期当天的聚合数字（今日页总账/训练/体重卡共用）。 */
 data class HomeDaySummary(
-    val budget: Int = 0,
-    val intake: Double = 0.0,
     val protein: Double = 0.0,
     val carbs: Double = 0.0,
     val fat: Double = 0.0,
-    val burn: Int = 0,
-    val remaining: Double = 0.0,
     val daySessions: List<WorkoutSessionEntity> = emptyList(),
     val todayPlan: PlanWithItems? = null,
     val latestWeight: WeightLogEntity? = null,
@@ -78,9 +78,10 @@ class HomeViewModel(
     private val _followingToday = MutableStateFlow(true)
     val followingToday: StateFlow<Boolean> = _followingToday.asStateFlow()
 
-    val logs: StateFlow<List<FoodLogEntity>> = _selectedDate
-        .flatMapLatest { date -> repo.observeFoodLogs(DateKeys.of(date)) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val diary: StateFlow<DayDiaryUiState> = _selectedDate.flatMapLatest { date ->
+        val key = DateKeys.of(date)
+        repo.observeDayDiary(key).onStart { emit(DayDiaryUiState(key, loaded = false)) }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, DayDiaryUiState(DateKeys.today(), loaded = false))
 
     val tdeeOverride: StateFlow<Int> = repo.settings.tdee
         .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
@@ -100,39 +101,28 @@ class HomeViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val daySummary: StateFlow<HomeDaySummary> = combine(
-        _selectedDate, logs, tdeeOverride, profile, weights, sessions, calendarPlans, plans
+        diary, weights, sessions, calendarPlans, plans
     ) { values ->
         @Suppress("UNCHECKED_CAST")
-        val date = values[0] as LocalDate
+        val diary = values[0] as DayDiaryUiState
         @Suppress("UNCHECKED_CAST")
-        val dayLogs = values[1] as List<FoodLogEntity>
-        val override = values[2] as Int
-        val prof = values[3] as ProfileEntity?
+        val allWeights = values[1] as List<WeightLogEntity>
         @Suppress("UNCHECKED_CAST")
-        val allWeights = values[4] as List<WeightLogEntity>
+        val allSessions = values[2] as List<WorkoutSessionEntity>
         @Suppress("UNCHECKED_CAST")
-        val allSessions = values[5] as List<WorkoutSessionEntity>
+        val calPlans = values[3] as List<CalendarPlanEntity>
         @Suppress("UNCHECKED_CAST")
-        val calPlans = values[6] as List<CalendarPlanEntity>
-        @Suppress("UNCHECKED_CAST")
-        val allPlans = values[7] as List<PlanWithItems>
-
-        val dateKey = DateKeys.of(date)
+        val allPlans = values[4] as List<PlanWithItems>
+        val dateKey = diary.date
         val latestWeight = allWeights.lastOrNull()
-        val budget = effectiveTdee(override, prof, latestWeight?.weightKg)
-        val intake = dayLogs.sumOf { it.energy }
+        val dayLogs = diary.logs
         val daySessions = allSessions.filter { it.dateKey == dateKey && it.endedAt != null }
-        val burn = daySessions.sumOf { estimateBurnKcal(it.durationSec) }
         val plan = calPlans.firstOrNull { it.dateKey == dateKey }
             ?.let { entry -> allPlans.firstOrNull { it.plan.id == entry.planId } }
         HomeDaySummary(
-            budget = budget,
-            intake = intake,
             protein = dayLogs.sumOf { it.protein },
             carbs = dayLogs.sumOf { it.carbs },
             fat = dayLogs.sumOf { it.fat },
-            burn = burn,
-            remaining = budget - intake + burn,
             daySessions = daySessions,
             todayPlan = plan,
             latestWeight = latestWeight,
@@ -210,18 +200,20 @@ class HomeViewModel(
 
     // ---------- 日期 ----------
     fun selectDate(date: LocalDate) {
+        dismissSaveTemplate()
+        dismissQuickAdd()
         _selectedDate.value = date
         _followingToday.value = date == LocalDate.now()
     }
 
     fun backToToday() {
-        _selectedDate.value = LocalDate.now()
-        _followingToday.value = true
+        selectDate(LocalDate.now())
     }
 
     /** 回到前台时调用：停在「今天」则跟随跨天刷新（与旧页 ON_RESUME 逻辑一致）。 */
     fun onResume() {
-        if (_followingToday.value) _selectedDate.value = LocalDate.now()
+        viewModelScope.launch { repo.refreshEnergyTarget() }
+        if (_followingToday.value && _selectedDate.value != LocalDate.now()) backToToday()
     }
 
     // ---------- 一次性提示（Snackbar） ----------
@@ -268,25 +260,62 @@ class HomeViewModel(
         }
     }
 
-    fun openSaveTemplate(meal: String) { _saveTemplateMeal.value = meal }
+    private var savingTemplate = false
+    private var copyingMeal = false
+    private var templateOperation = UUID.randomUUID().toString()
+    private val _undoBatch = MutableStateFlow<Pair<String, Int>?>(null)
+    val undoBatch = _undoBatch.asStateFlow()
+    fun dismissBatch() { _undoBatch.value = null }
+    fun undoBatch(id: String) { viewModelScope.launch { repo.undoMealBatch(id) } }
+
+    fun openSaveTemplate(meal: String) {
+        if (!diary.value.loaded || diary.value.date != DateKeys.of(_selectedDate.value)) return
+        templateOperation = UUID.randomUUID().toString()
+        _saveTemplateMeal.value = meal
+    }
     fun dismissSaveTemplate() { _saveTemplateMeal.value = null }
     fun confirmSaveTemplate(name: String) {
         val meal = _saveTemplateMeal.value ?: return
-        val mealLogs = logs.value.filter { it.meal == meal }
+        val day = diary.value
+        if (savingTemplate || !day.loaded || day.date != DateKeys.of(_selectedDate.value)) return
+        val mealLogs = day.logs.filter { it.meal == meal }
+        if (mealLogs.isEmpty()) return
+        val operation = templateOperation
+        savingTemplate = true
         viewModelScope.launch {
-            repo.saveMealTemplate(name, mealLogs)
-            _saveTemplateMeal.value = null
-            _messages.tryEmit("已存为常用餐「$name」")
+            try {
+                repo.saveMealTemplate(name, mealLogs, operation)
+                _saveTemplateMeal.value = null
+                _messages.emit("已存为常用餐「$name」")
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.e("HomeViewModel", "Template save failed", error)
+                _messages.emit("常用餐保存失败，请重试")
+            } finally {
+                savingTemplate = false
+            }
         }
     }
 
     fun copyYesterday(meal: String) {
+        if (copyingMeal) return
+        copyingMeal = true
         val date = _selectedDate.value
+        val operation = UUID.randomUUID().toString()
         viewModelScope.launch {
-            val n = repo.copyMeal(DateKeys.of(date.minusDays(1)), meal, DateKeys.of(date))
-            _messages.tryEmit(
-                if (n > 0) "已复制昨天${meal}的 $n 样食物" else "昨天${meal}没有记录可复制"
-            )
+            try {
+                val count = repo.copyMeal(DateKeys.of(date.minusDays(1)), MealTarget(DateKeys.of(date), meal), operation)
+                if (count > 0) _undoBatch.value = operation to count
+                else _messages.emit("前一天${meal}没有记录可复制")
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.e("HomeViewModel", "Meal copy failed", error)
+                _messages.emit("复制失败，请重试")
+            } finally {
+                copyingMeal = false
+            }
         }
     }
 

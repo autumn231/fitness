@@ -1,5 +1,16 @@
 package com.fitness.app.ui.feature
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import com.fitness.app.data.ExerciseRepository
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.rememberCoroutineScope
+import com.fitness.app.data.FoodEntryKind
+import com.fitness.app.data.kind
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.text.input.ImeAction
+import com.fitness.app.data.RecordingNumber
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,7 +52,7 @@ fun AddFoodDialog(
             else initialGrams.toString()
         )
     }
-    val grams = text.trim().toDoubleOrNull()?.takeIf { it > 0 } ?: 0.0
+    val grams = RecordingNumber.grams(text) ?: 0.0
     val f = grams / 100.0
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -56,10 +67,13 @@ fun AddFoodDialog(
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     value = text,
-                    onValueChange = { s -> text = s.filter { it.isDigit() || it == '.' }.take(6) },
-                    label = { Text("克数 (g)") },
+                    isError = text.isNotBlank() && grams == 0.0,
+                    supportingText = { if (text.isNotBlank() && grams == 0.0) Text("请输入 0.1–5000 g") },
+                    keyboardActions = KeyboardActions(onDone = { if (grams > 0) onConfirm(grams) }),
+                    onValueChange = { s -> text = s.take(24) },
+                    label = { Text("可食部重量（g）") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -116,7 +130,7 @@ fun EditGramsDialog(
             else log.amountGram.toString()
         )
     }
-    val grams = text.trim().toDoubleOrNull()?.takeIf { it > 0 } ?: 0.0
+    val grams = RecordingNumber.grams(text) ?: 0.0
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(log.foodName) },
@@ -130,13 +144,20 @@ fun EditGramsDialog(
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     value = text,
-                    onValueChange = { s -> text = s.filter { it.isDigit() || it == '.' }.take(6) },
-                    label = { Text("克数 (g)") },
+                    isError = text.isNotBlank() && grams == 0.0,
+                    supportingText = { if (text.isNotBlank() && grams == 0.0) Text("请输入 0.1–5000 g") },
+                    keyboardActions = KeyboardActions(onDone = { if (grams > 0) onConfirm(grams) }),
+                    onValueChange = { s -> text = s.take(24) },
+                    label = { Text("可食部重量（g）") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (grams > 0 && log.amountGram > 0) {
+                    val ratio = grams / log.amountGram
+                    Text("预计 ${(log.energy * ratio).toInt()} kcal · 蛋白 ${(log.protein * ratio).toInt()}g · 碳水 ${(log.carbs * ratio).toInt()}g · 脂肪 ${(log.fat * ratio).toInt()}g")
+                }
             }
         },
         confirmButton = {
@@ -156,28 +177,31 @@ fun EditGramsDialog(
 fun QuickAddDialog(
     meal: String,
     onDismiss: () -> Unit,
+    initial: FoodLogEntity? = null,
     onConfirm: (kcal: Double, name: String) -> Unit
 ) {
-    var kcalText by remember { mutableStateOf("") }
-    var name by remember { mutableStateOf("") }
-    val kcal = kcalText.trim().toDoubleOrNull()?.takeIf { it > 0 } ?: 0.0
+    var kcalText by remember(initial?.id) { mutableStateOf(initial?.energy?.toString().orEmpty()) }
+    var name by remember(initial?.id) { mutableStateOf(initial?.foodName.orEmpty()) }
+    val kcal = RecordingNumber.kcal(kcalText) ?: 0.0
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("快速添加 · $meal") },
+        title = { Text(if (initial == null) "快速添加 · $meal" else "编辑仅热量记录") },
         text = {
             Column {
                 Text(
-                    text = "只填总热量即可入账，适合外食等无法拆分食材的情况。",
+                    text = "仅记录热量，蛋白质、碳水和脂肪均未记录。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     value = kcalText,
-                    onValueChange = { s -> kcalText = s.filter { it.isDigit() || it == '.' }.take(6) },
+                    isError = kcalText.isNotBlank() && kcal == 0.0,
+                    supportingText = { if (kcalText.isNotBlank() && kcal == 0.0) Text("请输入 1–10000 kcal") },
+                    onValueChange = { s -> kcalText = s.take(24) },
                     label = { Text("热量 (kcal)") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -196,7 +220,7 @@ fun QuickAddDialog(
             TextButton(
                 onClick = { if (kcal > 0) onConfirm(kcal, name.trim()) },
                 enabled = kcal > 0
-            ) { Text("入账") }
+            ) { Text(if (initial == null) "入账" else "保存") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("取消") }
@@ -244,4 +268,61 @@ fun SaveMealTemplateDialog(
             TextButton(onClick = onDismiss) { Text("取消") }
         }
     )
+}
+
+
+internal suspend fun diaryWrite(snackbar: SnackbarHostState, action: suspend () -> Unit) {
+    try {
+        action()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        android.util.Log.e("Diary", "Cannot save diary change", error)
+        snackbar.showSnackbar("饮食记录保存失败，请重试")
+    }
+}
+
+internal suspend fun deleteDiaryLog(repo: ExerciseRepository, log: FoodLogEntity, snackbar: SnackbarHostState) {
+    diaryWrite(snackbar) {
+        repo.removeFoodLog(log.id)
+        if (snackbar.showSnackbar("已删除 ${log.foodName}", "撤销") == SnackbarResult.ActionPerformed) {
+            repo.restoreFoodLog(log)
+        }
+    }
+}
+
+@Composable
+internal fun DiaryEditDialog(
+    repo: ExerciseRepository,
+    log: FoodLogEntity,
+    snackbar: SnackbarHostState,
+    onDismiss: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var saving by remember(log.id) { mutableStateOf(false) }
+    val dismiss = { if (!saving) onDismiss() }
+    val save: (suspend () -> Unit) -> Unit = { action ->
+        if (!saving) {
+            saving = true
+            scope.launch {
+                try {
+                    diaryWrite(snackbar) {
+                        action()
+                        onDismiss()
+                    }
+                } finally {
+                    saving = false
+                }
+            }
+        }
+    }
+    if (log.kind == FoodEntryKind.EnergyOnly) {
+        QuickAddDialog(log.meal, dismiss, initial = log) { kcal, name ->
+            save { repo.editEnergyLog(log, name, kcal) }
+        }
+    } else {
+        EditGramsDialog(log, dismiss) { grams ->
+            save { repo.updateFoodLogAmount(log, grams) }
+        }
+    }
 }

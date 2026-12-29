@@ -1,5 +1,6 @@
 package com.fitness.app.ui.feature
 
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -52,6 +53,7 @@ fun PlanTemplateListScreen(
     onNavigate: (String) -> Unit,
     onBack: () -> Unit
 ) {
+    val catalogStatus = repo.catalogs.collectAsState().value[ExerciseRepository.Catalog.Templates]
     val templates = repo.planTemplates()
     Scaffold(
         topBar = {
@@ -78,6 +80,13 @@ fun PlanTemplateListScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+            if (templates.isEmpty()) item {
+                Text(when (catalogStatus) {
+                    ExerciseRepository.CatalogStatus.Loading, null -> "正在读取计划模板…"
+                    ExerciseRepository.CatalogStatus.Failed -> "计划模板读取失败，可在页面上方重试"
+                    ExerciseRepository.CatalogStatus.Ready -> "暂无计划模板"
+                })
             }
             items(templates, key = { it.id }) { t ->
                 TemplateCard(t) { onNavigate(Destinations.PlanTemplateDetail.create(t.id)) }
@@ -138,6 +147,7 @@ fun PlanTemplateDetailScreen(
     onOpenExercise: (String) -> Unit,
     onApplied: () -> Unit
 ) {
+    val catalogStatus = repo.catalogs.collectAsState().value[ExerciseRepository.Catalog.Templates]
     val template = repo.planTemplateById(templateId)
     val scope = rememberCoroutineScope()
     var applying by remember { mutableStateOf(false) }
@@ -182,8 +192,12 @@ fun PlanTemplateDetailScreen(
         if (template == null) {
             EmptyState(
                 icon = Icons.Outlined.FitnessCenter,
-                title = "模板不存在",
-                subtitle = "该模板可能已被移除",
+                title = when (catalogStatus) {
+                    ExerciseRepository.CatalogStatus.Loading, null -> "正在读取计划模板…"
+                    ExerciseRepository.CatalogStatus.Failed -> "计划模板读取失败"
+                    ExerciseRepository.CatalogStatus.Ready -> "模板不存在"
+                },
+                subtitle = if (catalogStatus == ExerciseRepository.CatalogStatus.Failed) "可在页面上方重试" else "",
                 modifier = Modifier.padding(inner)
             )
         } else {

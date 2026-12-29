@@ -1,5 +1,6 @@
 package com.fitness.app.ui.feature
 
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -38,10 +39,12 @@ import com.fitness.app.ui.common.EmptyState
 fun FoodListScreen(
     repo: ExerciseRepository,
     category: String,
+    target: com.fitness.app.data.MealTarget,
     onBack: () -> Unit,
     onOpenFood: (String) -> Unit
 ) {
-    val allInCategory = remember(category) { repo.foodsByCategory(category) }
+    val catalogStatus = repo.catalogs.collectAsState().value[ExerciseRepository.Catalog.Foods]
+    val allInCategory = remember(category, catalogStatus) { repo.foodsByCategory(category) }
     var query by remember { mutableStateOf("") }
     val results = remember(allInCategory.size, query) {
         val q = query.trim().lowercase()
@@ -52,7 +55,7 @@ fun FoodListScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(category, fontWeight = FontWeight.SemiBold) },
+                title = { Text("$category · ${target.date} ${target.meal}", fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
@@ -84,7 +87,11 @@ fun FoodListScreen(
             )
 
             if (results.isEmpty()) {
-                EmptyState(title = "未找到相关食物", subtitle = "试试其他关键词")
+                when (catalogStatus) {
+                    ExerciseRepository.CatalogStatus.Loading, null -> EmptyState(title = "正在读取食物库", subtitle = "")
+                    ExerciseRepository.CatalogStatus.Failed -> EmptyState(title = "食物库读取失败", subtitle = "可在页面上方重试")
+                    ExerciseRepository.CatalogStatus.Ready -> EmptyState(title = "未找到相关食物", subtitle = "试试其他关键词")
+                }
             } else {
                 Text(
                     text = "${results.size} 个食物",

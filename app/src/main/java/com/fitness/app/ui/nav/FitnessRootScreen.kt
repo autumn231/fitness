@@ -1,5 +1,10 @@
 package com.fitness.app.ui.nav
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.collectAsState
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.Column
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -26,11 +31,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.navigation.NavType
+import androidx.navigation.NavBackStackEntry
+import com.fitness.app.data.MealTarget
+import com.fitness.app.data.DateKeys
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import androidx.navigation.toRoute
 import com.fitness.app.data.ExerciseRepository
 import com.fitness.app.data.Meals
 import com.fitness.app.ui.feature.AboutScreen
@@ -61,7 +70,7 @@ import com.fitness.app.ui.feature.TrainingScreen
 import com.fitness.app.ui.feature.WeightScreen
 
 /**
- * 应用根容器：启动时加载本地数据，加载完成后展示主导航（5 Tab + 子页路由）。
+ * 应用根容器：主导航与本地目录并行启动（5 Tab + 子页路由）。
  */
 @Composable
 fun FitnessRootScreen(repo: ExerciseRepository) {
@@ -69,32 +78,12 @@ fun FitnessRootScreen(repo: ExerciseRepository) {
     val backStack by nav.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
 
-    var loading by remember { mutableStateOf(!repo.isLoaded) }
-    var loadError by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(Unit) {
-        if (!repo.isLoaded) {
-            runCatching { repo.load() }
-                .onFailure { loadError = it.message ?: "加载失败" }
-                .also { loading = false }
-        } else {
-            loading = false
+    val catalogs by repo.catalogs.collectAsState()
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(repo) {
+        ExerciseRepository.Catalog.entries.forEach { catalog ->
+            launch { repo.loadCatalog(catalog) }
         }
-    }
-
-    // 加载中：仅显示进度，不渲染 NavHost（避免 HomeScreen 以空数据组合）
-    if (loading) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
-        }
-        return
-    }
-
-    loadError?.let { err ->
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("数据加载失败：$err")
-        }
-        return
     }
 
     val showBottomBar = currentRoute in tabRoutes
@@ -130,265 +119,285 @@ fun FitnessRootScreen(repo: ExerciseRepository) {
             }
         }
     ) { inner ->
-        NavHost(
-            navController = nav,
-            startDestination = Destinations.Home.route,
-            modifier = Modifier.padding(inner),
-            enterTransition = { slideInHorizontally() },
-            exitTransition = { slideOutHorizontally() },
-            popEnterTransition = { popSlideInHorizontally() },
-            popExitTransition = { popSlideOutHorizontally() }
-        ) {
-            // Tab 主页 — 使用淡入淡出避免与底部栏切换冲突
-            composable(
-                Destinations.Home.route,
-                enterTransition = { tabFadeIn() },
-                exitTransition = { tabFadeOut() },
-                popEnterTransition = { tabFadeIn() },
-                popExitTransition = { tabFadeOut() }
-            ) {
-                HomeScreen(repo, navigateTo)
-            }
-            composable(
-                Destinations.Nutrition.route,
-                enterTransition = { tabFadeIn() },
-                exitTransition = { tabFadeOut() },
-                popEnterTransition = { tabFadeIn() },
-                popExitTransition = { tabFadeOut() }
-            ) {
-                NutritionScreen(repo, navigateTo)
-            }
-            composable(
-                Destinations.Training.route,
-                enterTransition = { tabFadeIn() },
-                exitTransition = { tabFadeOut() },
-                popEnterTransition = { tabFadeIn() },
-                popExitTransition = { tabFadeOut() }
-            ) {
-                TrainingScreen(repo, navigateTo)
-            }
-            composable(
-                Destinations.Search.route,
-                enterTransition = { tabFadeIn() },
-                exitTransition = { tabFadeOut() },
-                popEnterTransition = { tabFadeIn() },
-                popExitTransition = { tabFadeOut() }
-            ) {
-                SearchScreen(
-                    repo = repo,
-                    onBack = null,
-                    onNavigate = navigateTo
-                )
-            }
-            composable(
-                Destinations.Profile.route,
-                enterTransition = { tabFadeIn() },
-                exitTransition = { tabFadeOut() },
-                popEnterTransition = { tabFadeIn() },
-                popExitTransition = { tabFadeOut() }
-            ) {
-                ProfileScreen(repo, navigateTo)
-            }
-
-            // 子页 — 滑动动画
-            composable(Destinations.Category.route) {
-                CategoryScreen(
-                    repo = repo,
-                    onNavigate = navigateTo,
-                    onBack = { nav.popBackStack() }
-                )
-            }
-            composable(Destinations.Plans.route) {
-                PlanScreen(repo, navigateTo)
-            }
-            composable(Destinations.Calendar.route) {
-                CalendarScreen(
-                    repo = repo,
-                    onNavigate = navigateTo,
-                    onBack = { nav.popBackStack() }
-                )
-            }
-            composable(Destinations.Favorites.route) {
-                FavoritesScreen(repo, navigateTo)
-            }
-            composable(Destinations.About.route) {
-                AboutScreen { nav.popBackStack() }
-            }
-            composable(Destinations.Settings.route) {
-                SettingsScreen(repo) { nav.popBackStack() }
-            }
-            composable(
-                Destinations.Exercise.route,
-                arguments = listOf(navArgument("exerciseId") { type = NavType.StringType })
-            ) { entry ->
-                val id = entry.arguments?.getString("exerciseId").orEmpty()
-                ExerciseDetailScreen(repo, id) { nav.popBackStack() }
-            }
-            composable(
-                Destinations.List.route,
-                arguments = listOf(
-                    navArgument("type") { type = NavType.StringType },
-                    navArgument("key") { type = NavType.StringType }
-                )
-            ) { entry ->
-                val type = entry.arguments?.getString("type").orEmpty()
-                val key = entry.arguments?.getString("key").orEmpty()
-                ListScreen(
-                    repo = repo,
-                    type = type,
-                    key = key,
-                    onBack = { nav.popBackStack() },
-                    onNavigate = navigateTo
-                )
-            }
-            composable(
-                Destinations.PlanEditor.route,
-                arguments = listOf(navArgument("planId") { type = NavType.LongType })
-            ) { entry ->
-                val planId = entry.arguments?.getLong("planId") ?: 0L
-                PlanEditorScreen(
-                    repo, planId,
-                    onSaved = { nav.popBackStack() },
-                    onBack = { nav.popBackStack() }
-                )
-            }
-            composable(
-                Destinations.PlanDetail.route,
-                arguments = listOf(navArgument("planId") { type = NavType.LongType })
-            ) { entry ->
-                val planId = entry.arguments?.getLong("planId") ?: 0L
-                PlanDetailScreen(
-                    repo, planId,
-                    onBack = { nav.popBackStack() },
-                    onEdit = { nav.navigate(Destinations.PlanEditor.create(planId)) },
-                    onPick = { nav.navigate(Destinations.Picker.create(planId)) },
-                    onOpenExercise = { id -> nav.navigate(Destinations.Exercise.create(id)) }
-                )
-            }
-            composable(
-                Destinations.Picker.route,
-                arguments = listOf(navArgument("planId") { type = NavType.LongType })
-            ) { entry ->
-                val planId = entry.arguments?.getLong("planId") ?: 0L
-                PickerScreen(
-                    repo, planId,
-                    onBack = { nav.popBackStack() },
-                    onOpenExercise = { id -> nav.navigate(Destinations.Exercise.create(id)) }
-                )
-            }
-            composable(
-                Destinations.FoodDetail.route,
-                arguments = listOf(
-                    navArgument("foodId") { type = NavType.StringType },
-                    navArgument("date") {
-                        type = NavType.StringType
-                        defaultValue = ""
-                    },
-                    navArgument("meal") {
-                        type = NavType.StringType
-                        defaultValue = ""
+        Column(Modifier.padding(inner)) {
+            catalogs.forEach { (catalog, status) ->
+                if (status == ExerciseRepository.CatalogStatus.Failed) {
+                    TextButton(onClick = { scope.launch { repo.loadCatalog(catalog) } }) {
+                        Text("${catalog.label}库加载失败，点击重试")
                     }
-                )
-            ) { entry ->
-                val id = entry.arguments?.getString("foodId").orEmpty()
-                FoodDetailScreen(
-                    repo = repo,
-                    foodId = id,
-                    dateKey = entry.arguments?.getString("date").orEmpty(),
-                    meal = entry.arguments?.getString("meal").orEmpty(),
-                    onBack = { nav.popBackStack() }
-                )
+                }
             }
-            composable(
-                Destinations.AddFood.route,
-                arguments = listOf(
-                    navArgument("dateKey") { type = NavType.StringType },
-                    navArgument("mealIndex") { type = NavType.IntType }
-                )
-            ) { entry ->
-                val dateKey = entry.arguments?.getString("dateKey").orEmpty()
-                val mealIndex = entry.arguments?.getInt("mealIndex") ?: 0
-                AddFoodScreen(
-                    repo = repo,
-                    dateKey = dateKey,
-                    meal = Meals.ALL.getOrElse(mealIndex) { Meals.SNACK },
-                    onBack = { nav.popBackStack() }
-                )
-            }
-            composable(Destinations.Weight.route) {
-                WeightScreen(
-                    repo = repo,
-                    onBack = { nav.popBackStack() }
-                )
-            }
-            composable(Destinations.ProfileEdit.route) {
-                ProfileEditScreen(
-                    repo = repo,
-                    onBack = { nav.popBackStack() }
-                )
-            }
-            composable(
-                Destinations.FoodList.route,
-                arguments = listOf(navArgument("category") { type = NavType.StringType })
-            ) { entry ->
-                val category = entry.arguments?.getString("category").orEmpty()
-                FoodListScreen(
-                    repo = repo,
-                    category = category,
-                    onBack = { nav.popBackStack() },
-                    onOpenFood = { id -> nav.navigate(Destinations.FoodDetail.create(id)) }
-                )
-            }
-            composable(Destinations.PlanTemplates.route) {
-                PlanTemplateListScreen(
-                    repo = repo,
-                    onNavigate = navigateTo,
-                    onBack = { nav.popBackStack() }
-                )
-            }
-            composable(
-                Destinations.PlanTemplateDetail.route,
-                arguments = listOf(navArgument("templateId") { type = NavType.StringType })
-            ) { entry ->
-                val templateId = entry.arguments?.getString("templateId").orEmpty()
-                PlanTemplateDetailScreen(
-                    repo = repo,
-                    templateId = templateId,
-                    onBack = { nav.popBackStack() },
-                    onOpenExercise = { id -> nav.navigate(Destinations.Exercise.create(id)) },
-                    onApplied = { nav.popBackStack(Destinations.Plans.route, false) }
-                )
-            }
-            composable(Destinations.Recipes.route) {
-                RecipeListScreen(
-                    repo = repo,
-                    onNavigate = navigateTo,
-                    onBack = { nav.popBackStack() }
-                )
-            }
-            composable(
-                Destinations.RecipeDetail.route,
-                arguments = listOf(navArgument("recipeId") { type = NavType.StringType })
-            ) { entry ->
-                val recipeId = entry.arguments?.getString("recipeId").orEmpty()
-                RecipeDetailScreen(
-                    repo = repo,
-                    recipeId = recipeId,
-                    onNavigate = navigateTo,
-                    onBack = { nav.popBackStack() }
-                )
-            }
-            composable(
-                Destinations.RecipeEditor.route,
-                arguments = listOf(navArgument("recipeId") { type = NavType.StringType })
-            ) { entry ->
-                val recipeId = entry.arguments?.getString("recipeId").orEmpty()
-                RecipeEditorScreen(
-                    repo = repo,
-                    recipeId = recipeId,
-                    onBack = { nav.popBackStack() },
-                    onDone = { nav.popBackStack(Destinations.Recipes.route, false) }
-                )
+            NavHost(
+                navController = nav,
+                startDestination = Destinations.Home.route,
+                modifier = Modifier.weight(1f),
+                enterTransition = { slideInHorizontally() },
+                exitTransition = { slideOutHorizontally() },
+                popEnterTransition = { popSlideInHorizontally() },
+                popExitTransition = { popSlideOutHorizontally() }
+            ) {
+                // Tab 主页 — 使用淡入淡出避免与底部栏切换冲突
+                composable(
+                    Destinations.Home.route,
+                    enterTransition = { tabFadeIn() },
+                    exitTransition = { tabFadeOut() },
+                    popEnterTransition = { tabFadeIn() },
+                    popExitTransition = { tabFadeOut() }
+                ) {
+                    HomeScreen(repo, navigateTo)
+                }
+                composable(
+                    Destinations.Nutrition.route,
+                    enterTransition = { tabFadeIn() },
+                    exitTransition = { tabFadeOut() },
+                    popEnterTransition = { tabFadeIn() },
+                    popExitTransition = { tabFadeOut() }
+                ) {
+                    NutritionScreen(repo, navigateTo)
+                }
+                composable(
+                    Destinations.Training.route,
+                    enterTransition = { tabFadeIn() },
+                    exitTransition = { tabFadeOut() },
+                    popEnterTransition = { tabFadeIn() },
+                    popExitTransition = { tabFadeOut() }
+                ) {
+                    TrainingScreen(repo, navigateTo)
+                }
+                composable(
+                    Destinations.Search.route,
+                    enterTransition = { tabFadeIn() },
+                    exitTransition = { tabFadeOut() },
+                    popEnterTransition = { tabFadeIn() },
+                    popExitTransition = { tabFadeOut() }
+                ) {
+                    SearchScreen(
+                        repo = repo,
+                        onBack = null,
+                        onNavigate = navigateTo
+                    )
+                }
+                composable(
+                    Destinations.Profile.route,
+                    enterTransition = { tabFadeIn() },
+                    exitTransition = { tabFadeOut() },
+                    popEnterTransition = { tabFadeIn() },
+                    popExitTransition = { tabFadeOut() }
+                ) {
+                    ProfileScreen(repo, navigateTo)
+                }
+
+                // 子页 — 滑动动画
+                composable(Destinations.Category.route) {
+                    CategoryScreen(
+                        repo = repo,
+                        onNavigate = navigateTo,
+                        onBack = { nav.popBackStack() }
+                    )
+                }
+                composable(Destinations.Plans.route) {
+                    PlanScreen(repo, navigateTo) { nav.popBackStack() }
+                }
+                composable<ScheduledTraining> { entry ->
+                    val args = entry.toRoute<ScheduledTraining>()
+                    TrainingScreen(repo, navigateTo, args.planId, args.scheduleId) { nav.popBackStack() }
+                }
+                composable(Destinations.Calendar.route) {
+                    CalendarScreen(
+                        repo = repo,
+                        onStartTraining = { nav.navigate(it) { launchSingleTop = true } },
+                        onBack = { nav.popBackStack() }
+                    )
+                }
+                composable(Destinations.Favorites.route) {
+                    FavoritesScreen(repo, navigateTo) { nav.popBackStack() }
+                }
+                composable(Destinations.About.route) {
+                    AboutScreen { nav.popBackStack() }
+                }
+                composable(Destinations.Settings.route) {
+                    SettingsScreen(repo) { nav.popBackStack() }
+                }
+                composable(
+                    Destinations.Exercise.route,
+                    arguments = listOf(navArgument("exerciseId") { type = NavType.StringType })
+                ) { entry ->
+                    val id = entry.arguments?.getString("exerciseId").orEmpty()
+                    ExerciseDetailScreen(repo, id) { nav.popBackStack() }
+                }
+                composable(
+                    Destinations.List.route,
+                    arguments = listOf(
+                        navArgument("type") { type = NavType.StringType },
+                        navArgument("key") { type = NavType.StringType }
+                    )
+                ) { entry ->
+                    val type = entry.arguments?.getString("type").orEmpty()
+                    val key = entry.arguments?.getString("key").orEmpty()
+                    ListScreen(
+                        repo = repo,
+                        type = type,
+                        key = key,
+                        onBack = { nav.popBackStack() },
+                        onNavigate = navigateTo
+                    )
+                }
+                composable(
+                    Destinations.PlanEditor.route,
+                    arguments = listOf(navArgument("planId") { type = NavType.LongType })
+                ) { entry ->
+                    val planId = entry.arguments?.getLong("planId") ?: 0L
+                    PlanEditorScreen(
+                        repo, planId,
+                        onSaved = { id ->
+                            nav.popBackStack()
+                            if (planId == 0L) nav.navigate(Destinations.PlanDetail.create(id))
+                        },
+                        onDeleted = { nav.popBackStack(Destinations.Plans.route, inclusive = false) },
+                        onBack = { nav.popBackStack() }
+                    )
+                }
+                composable(
+                    Destinations.PlanDetail.route,
+                    arguments = listOf(navArgument("planId") { type = NavType.LongType })
+                ) { entry ->
+                    val planId = entry.arguments?.getLong("planId") ?: 0L
+                    PlanDetailScreen(
+                        repo, planId,
+                        onBack = { nav.popBackStack() },
+                        onEdit = { nav.navigate(Destinations.PlanEditor.create(planId)) },
+                        onPick = { nav.navigate(Destinations.Picker.create(planId)) },
+                        onOpenExercise = { id -> nav.navigate(Destinations.Exercise.create(id)) }
+                    )
+                }
+                composable(
+                    Destinations.Picker.route,
+                    arguments = listOf(navArgument("planId") { type = NavType.LongType })
+                ) { entry ->
+                    val planId = entry.arguments?.getLong("planId") ?: 0L
+                    PickerScreen(
+                        repo, planId,
+                        onBack = { nav.popBackStack() },
+                        onOpenExercise = { id -> nav.navigate(Destinations.Exercise.create(id)) }
+                    )
+                }
+                composable(
+                    Destinations.FoodDetail.route,
+                    arguments = listOf(
+                        navArgument("foodId") { type = NavType.StringType },
+                        navArgument("date") {
+                            type = NavType.StringType
+                            defaultValue = ""
+                        },
+                        navArgument("meal") {
+                            type = NavType.StringType
+                            defaultValue = ""
+                        }
+                    )
+                ) { entry ->
+                    val id = entry.arguments?.getString("foodId").orEmpty()
+                    FoodDetailScreen(
+                        repo = repo,
+                        foodId = id,
+                        target = entry.mealTarget(),
+                        onBack = { nav.popBackStack() }
+                    )
+                }
+                composable(
+                    Destinations.AddFood.route,
+                    arguments = listOf(
+                        navArgument("dateKey") { type = NavType.StringType },
+                        navArgument("mealIndex") { type = NavType.IntType }
+                    )
+                ) { entry ->
+                    val dateKey = entry.arguments?.getString("dateKey").orEmpty()
+                    val mealIndex = entry.arguments?.getInt("mealIndex") ?: 0
+                    AddFoodScreen(
+                        repo = repo,
+                        dateKey = dateKey,
+                        meal = Meals.ALL.getOrElse(mealIndex) { Meals.SNACK },
+                        onBack = { nav.popBackStack() }
+                    )
+                }
+                composable(Destinations.Weight.route) {
+                    WeightScreen(
+                        repo = repo,
+                        onBack = { nav.popBackStack() }
+                    )
+                }
+                composable(Destinations.ProfileEdit.route) {
+                    ProfileEditScreen(
+                        repo = repo,
+                        onBack = { nav.popBackStack() }
+                    )
+                }
+                composable(
+                    Destinations.FoodList.route,
+                    arguments = listOf(navArgument("category") { type = NavType.StringType }) + mealArguments
+                ) { entry ->
+                    val category = entry.arguments?.getString("category").orEmpty()
+                    val target = entry.mealTarget() ?: MealTarget(DateKeys.today(), Meals.inferNow())
+                    FoodListScreen(
+                        repo = repo,
+                        category = category,
+                        target = target,
+                        onBack = { nav.popBackStack() },
+                        onOpenFood = { id -> nav.navigate(Destinations.FoodDetail.create(id, target.date, target.meal)) }
+                    )
+                }
+                composable(Destinations.PlanTemplates.route) {
+                    PlanTemplateListScreen(
+                        repo = repo,
+                        onNavigate = navigateTo,
+                        onBack = { nav.popBackStack() }
+                    )
+                }
+                composable(
+                    Destinations.PlanTemplateDetail.route,
+                    arguments = listOf(navArgument("templateId") { type = NavType.StringType })
+                ) { entry ->
+                    val templateId = entry.arguments?.getString("templateId").orEmpty()
+                    PlanTemplateDetailScreen(
+                        repo = repo,
+                        templateId = templateId,
+                        onBack = { nav.popBackStack() },
+                        onOpenExercise = { id -> nav.navigate(Destinations.Exercise.create(id)) },
+                        onApplied = { nav.popBackStack(Destinations.Plans.route, false) }
+                    )
+                }
+                composable(Destinations.Recipes.route, arguments = mealArguments) { entry ->
+                    RecipeListScreen(
+                        repo = repo,
+                        target = entry.mealTarget(),
+                        onNavigate = navigateTo,
+                        onBack = { nav.popBackStack() }
+                    )
+                }
+                composable(
+                    Destinations.RecipeDetail.route,
+                    arguments = listOf(navArgument("recipeId") { type = NavType.StringType }) + mealArguments
+                ) { entry ->
+                    val recipeId = entry.arguments?.getString("recipeId").orEmpty()
+                    RecipeDetailScreen(
+                        repo = repo,
+                        target = entry.mealTarget(),
+                        recipeId = recipeId,
+                        onNavigate = navigateTo,
+                        onBack = { nav.popBackStack() }
+                    )
+                }
+                composable(
+                    Destinations.RecipeEditor.route,
+                    arguments = listOf(navArgument("recipeId") { type = NavType.StringType })
+                ) { entry ->
+                    val recipeId = entry.arguments?.getString("recipeId").orEmpty()
+                    RecipeEditorScreen(
+                        repo = repo,
+                        recipeId = recipeId,
+                        onBack = { nav.popBackStack() },
+                        onDone = { nav.popBackStack() }
+                    )
+                }
             }
         }
     }
@@ -419,4 +428,14 @@ private fun ModernNavigationBar(
             )
         }
     }
+}
+
+private val mealArguments = listOf("date", "meal").map { key ->
+    navArgument(key) { type = NavType.StringType; defaultValue = "" }
+}
+
+private fun NavBackStackEntry.mealTarget(): MealTarget? {
+    val date = arguments?.getString("date").orEmpty()
+    val meal = arguments?.getString("meal").orEmpty()
+    return if (DateKeys.parse(date) != null && meal in Meals.ALL) MealTarget(date, meal) else null
 }

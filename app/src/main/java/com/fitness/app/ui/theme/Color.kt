@@ -3,6 +3,11 @@ package com.fitness.app.ui.theme
 import androidx.compose.ui.graphics.Color
 
 // 主色：现代活力橙
+val BrandInk = Color(0xFF23130D)
+val OrangeAction = Color(0xFF9C3614)
+val CoralAction = Color(0xFF9A3540)
+val TealAction = Color(0xFF006573)
+
 val Orange = Color(0xFFFF6B35)
 val OrangeDark = Color(0xFFE0552A)
 val OrangeLight = Color(0xFFFFB089)

@@ -1,10 +1,13 @@
 package com.fitness.app.ui.feature
 
+import androidx.compose.ui.text.input.ImeAction
+import com.fitness.app.data.RecordingNumber
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -36,6 +39,13 @@ fun WeightEntryDialog(
         } ?: "")
     }
     var error by remember { mutableStateOf<String?>(null) }
+    val submit: () -> Unit = {
+        val v = RecordingNumber.decimal(text, 25.0, 350.0)
+        when {
+            v == null -> error = "请输入 25 ~ 350 之间的数值"
+            else -> onConfirm(DateKeys.of(date), v)
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("记录体重") },
@@ -50,28 +60,22 @@ fun WeightEntryDialog(
                 OutlinedTextField(
                     value = text,
                     onValueChange = { s ->
-                        text = s.filter { it.isDigit() || it == '.' }.take(6)
+                        text = s.take(24)
                         error = null
                     },
                     label = { Text("体重 (kg)") },
                     singleLine = true,
                     isError = error != null,
                     supportingText = error?.let { { Text(it) } },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                val v = text.trim().toDoubleOrNull()
-                when {
-                    v == null -> error = "请输入数字"
-                    v !in 25.0..350.0 -> error = "请输入 25 ~ 350 之间的数值"
-                    else -> onConfirm(DateKeys.of(date), v)
-                }
-            }) { Text("保存") }
+            TextButton(onClick = submit) { Text("保存") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("取消") }

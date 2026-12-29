@@ -22,10 +22,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WeightLogEntity::class,
         ProfileEntity::class,
         UserRecipeEntity::class,
-        UserRecipeItemEntity::class
+        UserRecipeItemEntity::class,
+        EnergyTargetEntity::class,
+        MealOperationEntity::class
     ],
-    version = 6,
-    exportSchema = false
+    version = 7,
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun favoriteDao(): FavoriteDao
@@ -38,6 +40,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun weightDao(): WeightDao
     abstract fun profileDao(): ProfileDao
     abstract fun userRecipeDao(): UserRecipeDao
+
+    abstract fun energyTargetDao(): EnergyTargetDao
 
     companion object {
         @Volatile
@@ -141,17 +145,56 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        fun get(context: Context): AppDatabase = INSTANCE ?: synchronized(this) {
-            INSTANCE ?: Room.databaseBuilder(
-                context.applicationContext,
-                AppDatabase::class.java,
-                "fitness.db"
+        // Room validates the indexed column and uniqueness. The predicate is
+        // installed explicitly because Room 2.6 does not model partial indexes.
+        private fun installActiveIndex(db: SupportSQLiteDatabase) {
+            db.execSQL("DROP INDEX IF EXISTS index_workout_sessions_activeGuard")
+            db.execSQL(
+                "CREATE UNIQUE INDEX index_workout_sessions_activeGuard " +
+                    "ON workout_sessions(activeGuard) WHERE endedAt IS NULL AND parked = 0"
             )
-                .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
-                // v3 之前的版本当年就没有迁移路径，继续沿用旧行为；
-                // v3 → v4 走上面的正式迁移，不动用户数据。
-                .fallbackToDestructiveMigration()
-                .build().also { INSTANCE = it }
+        }
+
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE food_logs ADD COLUMN batchId TEXT")
+                db.execSQL("ALTER TABLE meal_templates ADD COLUMN operationId TEXT")
+                db.execSQL("ALTER TABLE workout_sessions ADD COLUMN scheduleId TEXT")
+                db.execSQL("ALTER TABLE workout_sessions ADD COLUMN pausedAt INTEGER")
+                db.execSQL("ALTER TABLE workout_sessions ADD COLUMN pausedMillis INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE workout_sessions ADD COLUMN restEndAt INTEGER")
+                db.execSQL("ALTER TABLE workout_sessions ADD COLUMN parked INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE workout_sessions ADD COLUMN activeGuard INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE workout_sessions ADD COLUMN records TEXT NOT NULL DEFAULT ''")
+                db.execSQL("""
+                    UPDATE workout_sessions SET parked = 1
+                    WHERE endedAt IS NULL AND id != (
+                      SELECT id FROM workout_sessions WHERE endedAt IS NULL
+                      ORDER BY startedAt DESC, id DESC LIMIT 1
+                    )
+                """.trimIndent())
+                installActiveIndex(db)
+                db.execSQL("ALTER TABLE workout_sets ADD COLUMN exerciseInstanceId INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE workout_sets ADD COLUMN mode TEXT NOT NULL DEFAULT 'REPS'")
+                db.execSQL("ALTER TABLE workout_sets ADD COLUMN timerStartedAt INTEGER")
+                db.execSQL("UPDATE workout_sets SET exerciseInstanceId = sortOrder, mode = CASE WHEN durationSec > 0 THEN 'DURATION' ELSE 'REPS' END")
+                db.execSQL("CREATE TABLE energy_targets (effectiveDate TEXT NOT NULL PRIMARY KEY, kcal INTEGER)")
+                db.execSQL("CREATE TABLE meal_operations (id TEXT NOT NULL PRIMARY KEY, count INTEGER NOT NULL)")
+            }
+        }
+
+        internal fun builder(context: Context, name: String) = Room.databaseBuilder(
+            context.applicationContext, AppDatabase::class.java, name
+        )
+            .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+            .addCallback(object : Callback() {
+                override fun onCreate(db: SupportSQLiteDatabase) = installActiveIndex(db)
+            })
+
+        // Unsupported versions fail closed. Room leaves the existing DB and its
+        // journal in place, and SQLite rolls back any failed migration.
+        fun get(context: Context): AppDatabase = INSTANCE ?: synchronized(this) {
+            INSTANCE ?: builder(context, "fitness.db").build().also { INSTANCE = it }
         }
     }
 }

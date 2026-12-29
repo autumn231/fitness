@@ -33,6 +33,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import com.fitness.app.ui.theme.BrandInk
+import com.fitness.app.ui.theme.Orange
+import com.fitness.app.ui.theme.Coral
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -145,8 +148,7 @@ fun TotalTimeCard(
             .background(
                 Brush.linearGradient(
                     listOf(
-                        MaterialTheme.colorScheme.primary,
-                        MaterialTheme.colorScheme.secondary
+                        Orange, Coral
                     )
                 )
             )
@@ -157,7 +159,7 @@ fun TotalTimeCard(
                 Text(
                     text = "总用时",
                     style = MaterialTheme.typography.labelLarge,
-                    color = Color.White.copy(alpha = 0.85f),
+                    color = BrandInk,
                     modifier = Modifier.weight(1f)
                 )
                 Surface(
@@ -167,7 +169,7 @@ fun TotalTimeCard(
                     Text(
                         text = if (running) "训练中" else "已暂停",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
+                        color = BrandInk,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
@@ -177,13 +179,13 @@ fun TotalTimeCard(
                 text = formatClock(totalSeconds),
                 style = MaterialTheme.typography.displaySmall,
                 fontWeight = FontWeight.Bold,
-                color = Color.White
+                color = BrandInk
             )
             Spacer(Modifier.height(10.dp))
             Text(
                 text = "已完成 $completed / $total $unitLabel",
                 style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.92f)
+                color = BrandInk
             )
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -192,7 +194,7 @@ fun TotalTimeCard(
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color.White,
-                        contentColor = MaterialTheme.colorScheme.primary
+                        contentColor = BrandInk
                     )
                 ) {
                     Icon(
@@ -208,7 +210,7 @@ fun TotalTimeCard(
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.filledTonalButtonColors(
                         containerColor = Color.White.copy(alpha = 0.22f),
-                        contentColor = Color.White
+                        contentColor = BrandInk
                     )
                 ) {
                     Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))

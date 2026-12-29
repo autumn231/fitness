@@ -1,5 +1,6 @@
 package com.fitness.app.ui.feature
 
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -49,6 +50,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fitness.app.data.ExerciseRepository
 import com.fitness.app.data.Meals
+import com.fitness.app.data.MealTarget
+import com.fitness.app.data.DateKeys
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarResult
+import java.util.UUID
 import com.fitness.app.data.model.Recipe
 import com.fitness.app.ui.common.EmptyState
 import com.fitness.app.ui.nav.Destinations
@@ -62,13 +68,19 @@ private val CATEGORY_FILTERS = listOf("全部", "增肌", "减脂", "家常")
 @Composable
 fun RecipeListScreen(
     repo: ExerciseRepository,
+    target: MealTarget?,
     onNavigate: (String) -> Unit,
     onBack: () -> Unit
 ) {
+    val recipeStatus = repo.catalogs.collectAsState().value[ExerciseRepository.Catalog.Recipes]
     var filter by remember { mutableStateOf("全部") }
-    val all by repo.observeAllRecipes()
-        .collectAsStateWithLifecycle(initialValue = repo.recipes())
-    val shown = if (filter == "全部") all else all.filter { it.category == filter }
+    var query by remember { mutableStateOf("") }
+    val flow = remember(repo) { repo.observeAllRecipes() }
+    val all by flow.collectAsStateWithLifecycle(initialValue = null)
+    val shown = all.orEmpty().filter {
+        (filter == "全部" || it.category == filter) &&
+            listOf(it.title, it.category, it.tags.joinToString(" ")).any { field -> field.contains(query.trim(), true) }
+    }
 
     Scaffold(
         topBar = {
@@ -90,6 +102,10 @@ fun RecipeListScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item {
+                OutlinedTextField(query, { query = it }, label = { Text("搜索食谱") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
+            }
+            item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(CATEGORY_FILTERS) { cat ->
                         FilterChip(
@@ -110,7 +126,11 @@ fun RecipeListScreen(
                     Text("新建食谱")
                 }
             }
-            if (shown.isEmpty()) {
+            if (all == null || recipeStatus == ExerciseRepository.CatalogStatus.Loading) {
+                item { Text("正在读取食谱…") }
+            } else if (recipeStatus == ExerciseRepository.CatalogStatus.Failed) {
+                item { Text("内置食谱读取失败，可在页面上方重试") }
+            } else if (shown.isEmpty()) {
                 item {
                     EmptyState(
                         icon = Icons.Outlined.RestaurantMenu,
@@ -121,7 +141,7 @@ fun RecipeListScreen(
                 }
             }
             items(shown, key = { it.id }) { recipe ->
-                RecipeCard(repo, recipe) { onNavigate(Destinations.RecipeDetail.create(recipe.id)) }
+                RecipeCard(repo, recipe) { onNavigate(Destinations.RecipeDetail.create(recipe.id, target)) }
             }
         }
     }
@@ -169,16 +189,22 @@ private fun RecipeCard(repo: ExerciseRepository, recipe: Recipe, onClick: () -> 
 fun RecipeDetailScreen(
     repo: ExerciseRepository,
     recipeId: String,
+    target: MealTarget?,
     onNavigate: (String) -> Unit,
     onBack: () -> Unit
 ) {
-    val allRecipes by repo.observeAllRecipes()
-        .collectAsStateWithLifecycle(initialValue = repo.recipes())
-    val recipe = allRecipes.firstOrNull { it.id == recipeId }
+    val catalogStates by repo.catalogs.collectAsState()
+    val foodStatus = catalogStates[ExerciseRepository.Catalog.Foods]
+    val recipeStatus = catalogStates[ExerciseRepository.Catalog.Recipes]
+    val isBuiltIn = !recipeId.startsWith("user_")
+    val flow = remember(repo) { repo.observeAllRecipes() }
+    val allRecipes by flow.collectAsStateWithLifecycle(initialValue = null)
+    val recipe = allRecipes?.firstOrNull { it.id == recipeId }
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var servings by remember { mutableIntStateOf(1) }
-    var meal by remember { mutableStateOf(Meals.inferNow()) }
+    var meal by remember(target) { mutableStateOf(target?.meal ?: Meals.inferNow()) }
+    val date = target?.date ?: DateKeys.today()
     var adding by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
 
@@ -231,18 +257,31 @@ fun RecipeDetailScreen(
                             if (!adding) {
                                 adding = true
                                 scope.launch {
-                                    val n = repo.addRecipeToToday(recipe, servings.toDouble(), meal)
-                                    adding = false
-                                    snackbar.showSnackbar("已加入今日$meal（$n 样食材）")
+                                    val operation = UUID.randomUUID().toString()
+                                    try {
+                                        val count = repo.addRecipeToDate(recipe, servings.toDouble(), MealTarget(date, meal), operation)
+                                        if (snackbar.showSnackbar("已追加 $count 样食材", "撤销") == SnackbarResult.ActionPerformed) {
+                                            repo.undoMealBatch(operation)
+                                        }
+                                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                        throw cancelled
+                                    } catch (error: IllegalArgumentException) {
+                                        snackbar.showSnackbar(error.message ?: "请检查食材和份量")
+                                    } catch (error: Exception) {
+                                        android.util.Log.e("RecipeDetail", "Meal write failed", error)
+                                        snackbar.showSnackbar("加入失败，请重试")
+                                    } finally {
+                                        adding = false
+                                    }
                                 }
                             }
                         },
-                        enabled = !adding,
+                        enabled = !adding && foodStatus == ExerciseRepository.CatalogStatus.Ready,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(16.dp)
                     ) {
-                        Text(if (adding) "正在加入…" else "加入今日$meal")
+                        Text(if (adding) "正在加入…" else "追加至 $date $meal · $servings 份")
                     }
                 }
             }
@@ -251,8 +290,12 @@ fun RecipeDetailScreen(
         if (recipe == null) {
             EmptyState(
                 icon = Icons.Outlined.RestaurantMenu,
-                title = "食谱不存在",
-                subtitle = "该食谱可能已被移除",
+                title = when {
+                    allRecipes == null || isBuiltIn && recipeStatus == ExerciseRepository.CatalogStatus.Loading -> "正在读取食谱…"
+                    isBuiltIn && recipeStatus == ExerciseRepository.CatalogStatus.Failed -> "内置食谱读取失败"
+                    else -> "食谱不存在"
+                },
+                subtitle = if (isBuiltIn && recipeStatus == ExerciseRepository.CatalogStatus.Failed) "可在页面上方重试" else "",
                 modifier = Modifier.padding(inner)
             )
         } else {

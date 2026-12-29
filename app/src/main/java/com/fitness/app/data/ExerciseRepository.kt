@@ -2,6 +2,12 @@ package com.fitness.app.data
 
 import android.content.Context
 import androidx.room.withTransaction
+import com.fitness.app.data.local.EnergyTargetEntity
+import com.fitness.app.data.local.MealOperationEntity
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.withLock
 import com.fitness.app.data.local.AppDatabase
 import com.fitness.app.data.local.CalendarPlanEntity
 import com.fitness.app.data.local.FavoriteEntity
@@ -28,6 +34,7 @@ import com.fitness.app.data.model.PlanTemplate
 import com.fitness.app.data.model.Recipe
 import com.fitness.app.data.model.RecipeIngredient
 import com.fitness.app.data.prefs.SettingsDataStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,32 +72,49 @@ class ExerciseRepository(
     @Volatile
     private var recipeByIdMap: Map<String, Recipe> = emptyMap()
 
-    val isLoaded: Boolean get() = loaded.isNotEmpty()
+    enum class Catalog(val label: String) {
+        Exercises("动作"), Foods("食物"), Recipes("食谱"), Templates("训练模板")
+    }
 
-    /**
-     * 启动时一次性加载。exercises.json 有 16MB，解析必须离开主线程，
-     * 否则冷启动会在首帧阻塞 1~2 秒甚至触发 ANR。
-     */
-    suspend fun load(): List<Exercise> = withContext(Dispatchers.IO) {
-        if (loaded.isEmpty()) {
-            val list = AssetsLoader.loadExercises(context)
-            byIdMap = list.associateBy { it.id }
-            loaded = list
+    enum class CatalogStatus { Loading, Ready, Failed }
+
+    private val _catalogs = MutableStateFlow(Catalog.entries.associateWith { CatalogStatus.Loading })
+    val catalogs = _catalogs.asStateFlow()
+    private val catalogLocks = Catalog.entries.associateWith { kotlinx.coroutines.sync.Mutex() }
+
+    suspend fun loadCatalog(catalog: Catalog) = catalogLocks.getValue(catalog).withLock {
+        if (_catalogs.value[catalog] == CatalogStatus.Ready) return@withLock
+        _catalogs.update { it + (catalog to CatalogStatus.Loading) }
+        try {
+            withContext(Dispatchers.IO) {
+                when (catalog) {
+                    Catalog.Exercises -> AssetsLoader.loadExercises(context).also {
+                        check(it.isNotEmpty())
+                        byIdMap = it.associateBy { exercise -> exercise.id }
+                        loaded = it
+                    }
+                    Catalog.Foods -> AssetsLoader.loadFoods(context).also {
+                        check(it.isNotEmpty())
+                        foodByIdMap = it.associateBy { food -> food.id }
+                        foods = it
+                    }
+                    Catalog.Recipes -> AssetsLoader.loadRecipes(context).also {
+                        check(it.isNotEmpty())
+                        recipeByIdMap = it.associateBy { recipe -> recipe.id }
+                        recipes = it
+                    }
+                    Catalog.Templates -> {
+                        planTemplates = AssetsLoader.loadPlanTemplates(context).also { check(it.isNotEmpty()) }
+                    }
+                }
+            }
+            _catalogs.update { it + (catalog to CatalogStatus.Ready) }
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: Exception) {
+            android.util.Log.w("FitnessCatalog", "Cannot load ${catalog.name}", exception)
+            _catalogs.update { it + (catalog to CatalogStatus.Failed) }
         }
-        if (foods.isEmpty()) {
-            val list = AssetsLoader.loadFoods(context)
-            foodByIdMap = list.associateBy { it.id }
-            foods = list
-        }
-        if (planTemplates.isEmpty()) {
-            planTemplates = AssetsLoader.loadPlanTemplates(context)
-        }
-        if (recipes.isEmpty()) {
-            val list = AssetsLoader.loadRecipes(context)
-            recipeByIdMap = list.associateBy { it.id }
-            recipes = list
-        }
-        loaded
     }
 
     fun all(): List<Exercise> = loaded
@@ -169,7 +193,17 @@ class ExerciseRepository(
 
     suspend fun addItem(item: PlanItemEntity): Long = database.planDao().insertItem(item)
 
-    suspend fun updateItem(item: PlanItemEntity) = database.planDao().updateItem(item)
+    suspend fun updateItemSets(id: Long, count: Int) {
+        require(count in 1..30)
+        database.planDao().updateItemSets(id, count)
+    }
+
+    suspend fun updateItemTarget(id: Long, target: String) =
+        database.planDao().updateItemTarget(id, target)
+
+    suspend fun restorePlanItem(item: PlanItemEntity) = database.withTransaction {
+        if (database.planDao().exists(item.planId)) addItem(item)
+    }
 
     suspend fun deleteItem(itemId: Long) = database.planDao().deleteItem(itemId)
 
@@ -193,12 +227,12 @@ class ExerciseRepository(
     suspend fun addFoodLog(
         food: Food,
         amountGram: Double,
-        dateKey: String = DateKeys.today(),
-        meal: String = Meals.inferNow()
+        target: MealTarget
     ): Long {
+        require(amountGram in 0.1..5000.0)
         val factor = amountGram / 100.0
         val entity = FoodLogEntity(
-            dateKey = dateKey,
+            dateKey = target.date,
             foodId = food.id,
             foodName = food.name,
             amountGram = amountGram,
@@ -206,7 +240,7 @@ class ExerciseRepository(
             protein = food.protein * factor,
             carbs = food.carbs * factor,
             fat = food.fat * factor,
-            meal = meal
+            meal = target.meal
         )
         return database.foodLogDao().insert(entity)
     }
@@ -218,6 +252,8 @@ class ExerciseRepository(
         dateKey: String,
         meal: String
     ): Long {
+        MealTarget(dateKey, meal)
+        require(energyKcal in 1.0..10000.0)
         val entity = FoodLogEntity(
             dateKey = dateKey,
             foodId = QUICK_ADD_FOOD_ID,
@@ -234,7 +270,7 @@ class ExerciseRepository(
 
     /** 改一条记录的克数：能找到原食物时按每 100g 成分重算，否则按原克数等比缩放。 */
     suspend fun updateFoodLogAmount(log: FoodLogEntity, newGram: Double) {
-        if (newGram <= 0) return
+        require(log.kind == FoodEntryKind.CatalogFood && newGram in 0.1..5000.0)
         val food = foodById(log.foodId)
         val updated = if (food != null) {
             val f = newGram / 100.0
@@ -261,15 +297,67 @@ class ExerciseRepository(
     }
 
     /** 把某天某餐整组复制到目标日期的同餐（「复制昨天同餐」的实现）。返回复制条数。 */
-    suspend fun copyMeal(fromDateKey: String, meal: String, toDateKey: String): Int {
-        val rows = database.foodLogDao().getByDateAndMeal(fromDateKey, meal)
-        val now = System.currentTimeMillis()
-        rows.forEachIndexed { idx, row ->
-            database.foodLogDao().insert(
-                row.copy(id = 0, dateKey = toDateKey, addedAt = now + idx)
-            )
+    suspend fun copyMeal(fromDateKey: String, target: MealTarget, operationId: String): Int =
+        mealBatch(operationId) {
+            val dao = database.foodLogDao()
+            val rows = dao.getByDateAndMeal(fromDateKey, target.meal)
+            val now = System.currentTimeMillis()
+            rows.forEachIndexed { idx, row ->
+                dao.insert(row.copy(id = 0, dateKey = target.date, addedAt = now + idx, batchId = operationId))
+            }
+            rows.size
         }
-        return rows.size
+
+    private suspend fun mealBatch(operationId: String, write: suspend () -> Int): Int =
+        database.withTransaction {
+            val dao = database.foodLogDao()
+            dao.getOperation(operationId)?.let { return@withTransaction it.count }
+            val count = write()
+            dao.recordOperation(MealOperationEntity(operationId, count))
+            count
+        }
+
+    suspend fun undoMealBatch(operationId: String): Int = database.withTransaction {
+        val dao = database.foodLogDao()
+        val count = dao.deleteBatch(operationId)
+        dao.markOperationUndone(operationId)
+        count
+    }
+
+    suspend fun restoreFoodLog(log: FoodLogEntity) = database.foodLogDao().insert(log)
+
+    suspend fun editEnergyLog(log: FoodLogEntity, name: String, kcal: Double) = database.withTransaction {
+        require(log.kind == FoodEntryKind.EnergyOnly && kcal in 1.0..10000.0)
+        val dao = database.foodLogDao()
+        dao.get(log.id)?.let { dao.update(it.copy(foodName = name.trim().ifBlank { "快速添加" }, energy = kcal)) }
+    }
+
+    suspend fun clearMeal(target: MealTarget) = database.foodLogDao().deleteMeal(target.date, target.meal)
+
+    fun observeDayDiary(date: String): Flow<DayDiaryUiState> = combine(
+        observeFoodLogs(date), database.energyTargetDao().observeAll(), observeSessions()
+    ) { rows, targets, workouts ->
+        DayDiaryUiState(date, rows, DailyEnergySummary(
+            effectiveEnergyTarget(date, targets),
+            rows.sumOf { it.energy },
+            workouts.filter { it.dateKey == date && it.endedAt != null }.sumOf { estimateBurnKcal(it.durationSec) }
+        ))
+    }
+
+    suspend fun trackEnergyTargets(): Unit = combine(
+        settings.tdee, observeProfile(), observeLatestWeight()
+    ) { override, profile, weight -> effectiveTdee(override, profile, weight?.weightKg).takeIf { it > 0 } }
+        .collect { saveCurrentEnergyTarget(it) }
+
+    suspend fun refreshEnergyTarget() {
+        val kcal = effectiveTdee(settings.tdee.first(), observeProfile().first(), observeLatestWeight().first()?.weightKg)
+        saveCurrentEnergyTarget(kcal.takeIf { it > 0 })
+    }
+
+    private suspend fun saveCurrentEnergyTarget(kcal: Int?) = database.withTransaction {
+        val dao = database.energyTargetDao()
+        val today = DateKeys.today()
+        if (dao.effectiveOn(today)?.kcal != kcal) dao.upsert(EnergyTargetEntity(today, kcal))
     }
 
     /**
@@ -288,6 +376,8 @@ class ExerciseRepository(
     }
 
     /** 最近的原始日志行（添加页用来预填上次的克数）。 */
+    suspend fun lastFoodAmount(foodId: String): Double? = database.foodLogDao().lastFoodAmount(foodId)
+
     suspend fun recentFoodEntries(limit: Int = 300): List<FoodLogEntity> =
         database.foodLogDao().recent(limit)
 
@@ -300,9 +390,12 @@ class ExerciseRepository(
         database.mealTemplateDao().observeAll()
 
     /** 把一组日志行存为常用餐（快照克数与营养）。 */
-    suspend fun saveMealTemplate(name: String, logs: List<FoodLogEntity>): Long {
+    suspend fun saveMealTemplate(name: String, logs: List<FoodLogEntity>, operationId: String): Long = database.withTransaction {
+        require(name.isNotBlank() && logs.isNotEmpty())
+        require(logs.map { it.dateKey to it.meal }.distinct().size == 1)
         val dao = database.mealTemplateDao()
-        val templateId = dao.insertTemplate(MealTemplateEntity(name = name))
+        dao.getByOperation(operationId)?.let { return@withTransaction it }
+        val templateId = dao.insertTemplate(MealTemplateEntity(name = name, operationId = operationId))
         logs.forEach { log ->
             dao.insertItem(
                 MealTemplateItemEntity(
@@ -317,20 +410,20 @@ class ExerciseRepository(
                 )
             )
         }
-        return templateId
+        templateId
     }
 
     /** 应用常用餐：把模板条目整组写成目标日期某餐的日志。返回写入条数。 */
     suspend fun applyMealTemplate(
         template: MealTemplateWithItems,
-        dateKey: String,
-        meal: String
-    ): Int {
+        target: MealTarget,
+        operationId: String
+    ): Int = mealBatch(operationId) {
         val now = System.currentTimeMillis()
         template.items.forEachIndexed { idx, item ->
             database.foodLogDao().insert(
                 FoodLogEntity(
-                    dateKey = dateKey,
+                    dateKey = target.date,
                     foodId = item.foodId,
                     foodName = item.foodName,
                     amountGram = item.amountGram,
@@ -338,12 +431,19 @@ class ExerciseRepository(
                     protein = item.protein,
                     carbs = item.carbs,
                     fat = item.fat,
-                    meal = meal,
-                    addedAt = now + idx
+                    meal = target.meal,
+                    addedAt = now + idx,
+                    batchId = operationId
                 )
             )
         }
-        return template.items.size
+        template.items.size
+    }
+
+    suspend fun restoreMealTemplate(template: MealTemplateWithItems) = database.withTransaction {
+        val dao = database.mealTemplateDao()
+        dao.insertTemplate(template.template)
+        template.items.forEach { dao.insertItem(it) }
     }
 
     suspend fun deleteMealTemplate(id: Long) {
@@ -367,124 +467,201 @@ class ExerciseRepository(
      * 按计划开始一次训练：建会话并按计划项预生成组记录，
      * 每组的重量/次数预填该动作上一次训练的同组数值（Previous 机制）。
      */
-    suspend fun startSessionFromPlan(plan: PlanWithItems): Long {
-        val dao = database.workoutDao()
-        val sessionId = dao.insertSession(
-            WorkoutSessionEntity(
-                planId = plan.plan.id,
-                planName = plan.plan.name,
-                dateKey = DateKeys.today(),
-                startedAt = System.currentTimeMillis()
+    suspend fun startSessionFromPlan(plan: PlanWithItems, scheduleId: String? = null): Long =
+        database.withTransaction {
+            val dao = database.workoutDao()
+            dao.getActiveSession()?.let { return@withTransaction it.id }
+            val sessionId = dao.insertSession(
+                WorkoutSessionEntity(
+                    planId = plan.plan.id,
+                    planName = plan.plan.name,
+                    dateKey = DateKeys.today(),
+                    startedAt = System.currentTimeMillis(),
+                    scheduleId = scheduleId
+                )
             )
-        )
-        plan.items.sortedBy { it.sortOrder }.forEachIndexed { order, item ->
-            val exercise = byId(item.exerciseId)
-            val name = exercise?.displayName() ?: "未知动作"
-            val prev = dao.previousSets(item.exerciseId, sessionId)
-            // 计划项 reps 是字符串：纯数字 = 次数；「40秒」「2分钟」= 计时类动作，
-            // 以前会被 toIntOrNull 吞掉回退成 12 次，v3.14 起解析成 durationSec 带进训练
-            val planDurationSec = parseDurationSec(item.reps)
-            val defaultReps = item.reps.trim().toIntOrNull() ?: 12
-            repeat(item.sets.coerceAtLeast(1)) { idx ->
-                val p = prev.getOrNull(idx) ?: prev.lastOrNull()
-                val durationSec = when {
-                    planDurationSec > 0 -> planDurationSec
-                    (p?.durationSec ?: 0) > 0 -> p!!.durationSec
-                    else -> 0
+            plan.items.sortedBy { it.sortOrder }.forEachIndexed { order, item ->
+                val seconds = parseDurationSec(item.reps)
+                val mode = if (seconds > 0) SetMode.DURATION else SetMode.REPS
+                val prev = dao.previousSets(item.exerciseId, sessionId, mode.name)
+                val reps = RecordingNumber.integer(item.reps, 1, 999) ?: 0
+                repeat(item.sets.coerceIn(1, 30)) { idx ->
+                    dao.insertSet(
+                        WorkoutSetEntity(
+                            sessionId = sessionId,
+                            exerciseId = item.exerciseId,
+                            exerciseName = byId(item.exerciseId)?.displayName() ?: "未知动作",
+                            setIndex = idx,
+                            weightKg = prev.getOrNull(idx)?.weightKg ?: 0.0,
+                            reps = reps,
+                            durationSec = seconds,
+                            sortOrder = order,
+                            mode = mode.name
+                        )
+                    )
                 }
+            }
+            sessionId
+        }
+
+    suspend fun startFreeSession(): Long = database.withTransaction {
+        val dao = database.workoutDao()
+        dao.getActiveSession()?.id ?: dao.insertSession(
+            WorkoutSessionEntity(planName = "自由训练", dateKey = DateKeys.today(),
+                startedAt = System.currentTimeMillis())
+        )
+    }
+
+    suspend fun resumeParkedSession(id: Long) = database.withTransaction {
+        val dao = database.workoutDao()
+        if (dao.getActiveSession() == null) {
+            dao.getSession(id)?.takeIf { it.parked && it.endedAt == null }?.let {
+                dao.updateSession(it.copy(parked = false, pausedAt = it.pausedAt ?: it.startedAt))
+            }
+        }
+    }
+
+    suspend fun addExerciseToSession(sessionId: Long, exerciseId: String, mode: SetMode = SetMode.REPS) =
+        database.withTransaction {
+            val dao = database.workoutDao()
+            if (dao.getActiveSession()?.id != sessionId) return@withTransaction
+            val order = (dao.getSets(sessionId).maxOfOrNull { it.sortOrder } ?: -1) + 1
+            val prev = dao.previousSets(exerciseId, sessionId, mode.name)
+            repeat(3) { idx ->
+                val p = prev.getOrNull(idx) ?: prev.lastOrNull()
                 dao.insertSet(
                     WorkoutSetEntity(
                         sessionId = sessionId,
-                        exerciseId = item.exerciseId,
-                        exerciseName = name,
+                        exerciseId = exerciseId,
+                        exerciseName = byId(exerciseId)?.displayName() ?: "未知动作",
                         setIndex = idx,
                         weightKg = p?.weightKg ?: 0.0,
-                        reps = if (durationSec > 0) 0 else (p?.reps ?: defaultReps),
-                        durationSec = durationSec,
-                        done = false,
-                        sortOrder = order
+                        reps = if (mode == SetMode.REPS) p?.reps ?: 12 else 0,
+                        durationSec = if (mode == SetMode.DURATION) p?.durationSec ?: 30 else 0,
+                        sortOrder = order, mode = mode.name
                     )
                 )
             }
         }
-        return sessionId
+
+    suspend fun addSetToExercise(sessionId: Long, instanceId: Int) = database.withTransaction {
+        val dao = database.workoutDao()
+        if (dao.getActiveSession()?.id != sessionId) return@withTransaction
+        val sets = dao.getSets(sessionId).filter { it.exerciseInstanceId == instanceId }
+        val last = sets.maxByOrNull { it.setIndex } ?: return@withTransaction
+        if (sets.size < 30) dao.insertSet(
+            last.copy(id = 0, setIndex = last.setIndex + 1, done = false, timerStartedAt = null)
+        )
     }
 
-    /** 空白（自由）训练：只建会话，动作由用户在执行页里加。 */
-    suspend fun startFreeSession(): Long =
-        database.workoutDao().insertSession(
-            WorkoutSessionEntity(
-                planId = null,
-                planName = "自由训练",
-                dateKey = DateKeys.today(),
-                startedAt = System.currentTimeMillis()
-            )
-        )
-
-    /** 往会话里加一个动作（默认 3 组，预填上次数值）。 */
-    suspend fun addExerciseToSession(sessionId: Long, exerciseId: String, setCount: Int = 3) {
+    suspend fun editSet(sessionId: Long, id: Long, field: SetField, value: Double) = database.withTransaction {
         val dao = database.workoutDao()
-        val existing = dao.getSets(sessionId)
-        val order = (existing.maxOfOrNull { it.sortOrder } ?: -1) + 1
-        val exercise = byId(exerciseId)
-        val name = exercise?.displayName() ?: "未知动作"
-        val prev = dao.previousSets(exerciseId, sessionId)
-        repeat(setCount.coerceAtLeast(1)) { idx ->
-            val p = prev.getOrNull(idx) ?: prev.lastOrNull()
-            dao.insertSet(
-                WorkoutSetEntity(
-                    sessionId = sessionId,
-                    exerciseId = exerciseId,
-                    exerciseName = name,
-                    setIndex = idx,
-                    weightKg = p?.weightKg ?: 0.0,
-                    reps = p?.reps ?: 12,
-                    done = false,
-                    sortOrder = order
-                )
-            )
+        if (dao.getActiveSession()?.id != sessionId || dao.getSet(id)?.sessionId != sessionId) return@withTransaction
+        when (field) {
+            SetField.WEIGHT -> dao.updateWeight(id, value)
+            SetField.REPS -> dao.updateReps(id, value.toInt())
+            SetField.DURATION -> dao.updateDuration(id, value.toInt())
         }
     }
 
-    /** 给会话内某动作加一组（复制该动作最后一组的数值）。 */
-    suspend fun addSetToExercise(sessionId: Long, exerciseId: String) {
+    suspend fun toggleSetTimer(sessionId: Long, id: Long) = database.withTransaction {
         val dao = database.workoutDao()
-        val sets = dao.getSets(sessionId).filter { it.exerciseId == exerciseId }
-        if (sets.isEmpty()) return
-        val last = sets.maxByOrNull { it.setIndex } ?: return
-        dao.insertSet(
-            last.copy(
-                id = 0,
-                setIndex = last.setIndex + 1,
-                done = false
-            )
-        )
+        val set = dao.getSet(id) ?: return@withTransaction
+        if (dao.getActiveSession()?.id != sessionId || set.sessionId != sessionId ||
+            set.mode != SetMode.DURATION.name || set.done) return@withTransaction
+        val now = System.currentTimeMillis()
+        val start = set.timerStartedAt
+        if (start == null) dao.updateSetTimer(id, now)
+        else {
+            dao.updateDuration(id, ((now - start) / 1000).coerceIn(1, 3600).toInt())
+            dao.updateSetTimer(id, null)
+        }
     }
 
-    suspend fun updateSet(entity: WorkoutSetEntity) = database.workoutDao().updateSet(entity)
+    suspend fun setDone(sessionId: Long, id: Long, done: Boolean, restSeconds: Int): Boolean =
+        database.withTransaction {
+            val dao = database.workoutDao()
+            val session = dao.getActiveSession()?.takeIf { it.id == sessionId } ?: return@withTransaction false
+            val set = dao.getSet(id)?.takeIf { it.sessionId == sessionId } ?: return@withTransaction false
+            if (set.done == done) return@withTransaction true
+            if (done && (!set.canComplete() || set.timerStartedAt != null)) return@withTransaction false
+            dao.updateDone(id, done)
+            if (done) dao.updateSession(session.copy(restEndAt = System.currentTimeMillis() + restSeconds * 1000L))
+            true
+        }
 
-    suspend fun removeSet(id: Long) = database.workoutDao().deleteSet(id)
+    suspend fun removeSet(sessionId: Long, id: Long) = database.withTransaction {
+        val dao = database.workoutDao()
+        if (dao.getActiveSession()?.id == sessionId && dao.getSet(id)?.sessionId == sessionId) dao.deleteSet(id)
+    }
 
-    suspend fun removeExerciseFromSession(sessionId: Long, exerciseId: String) =
-        database.workoutDao().deleteSetsByExercise(sessionId, exerciseId)
+    suspend fun removeExerciseFromSession(sessionId: Long, instanceId: Int): List<WorkoutSetEntity> =
+        database.withTransaction {
+            val dao = database.workoutDao()
+            if (dao.getActiveSession()?.id != sessionId) return@withTransaction emptyList()
+            val rows = dao.getSets(sessionId).filter { it.exerciseInstanceId == instanceId }
+            dao.deleteSetsByExercise(sessionId, instanceId)
+            rows
+        }
 
-    /** 某动作上一次训练的组记录（执行页 Previous 列展示用）。 */
-    suspend fun previousSets(exerciseId: String, excludeSessionId: Long): List<WorkoutSetEntity> =
-        database.workoutDao().previousSets(exerciseId, excludeSessionId)
+    suspend fun restoreExercise(sessionId: Long, rows: List<WorkoutSetEntity>) = database.withTransaction {
+        val dao = database.workoutDao()
+        if (dao.getActiveSession()?.id != sessionId || rows.isEmpty()) return@withTransaction
+        val existing = dao.getSets(sessionId)
+        val old = rows.first().exerciseInstanceId
+        val instance = if (existing.none { it.exerciseInstanceId == old }) old
+            else (existing.maxOfOrNull { it.exerciseInstanceId } ?: -1) + 1
+        rows.forEach { dao.insertSet(it.copy(exerciseInstanceId = instance)) }
+    }
 
-    /** 某动作在指定会话之前的历史最大重量（总结页 PR 判定用）。 */
-    suspend fun bestWeightBefore(exerciseId: String, excludeSessionId: Long): Double? =
-        database.workoutDao().bestWeightBefore(exerciseId, excludeSessionId)
+    suspend fun previousSets(exerciseId: String, sessionId: Long, mode: String) =
+        database.workoutDao().previousSets(exerciseId, sessionId, mode)
 
-    /** 一次会话的全部组记录（历史详情/总结计算用）。 */
     suspend fun sessionSets(sessionId: Long): List<WorkoutSetEntity> =
         database.workoutDao().getSets(sessionId)
 
-    /** 结束会话：写入结束时间与总时长。 */
-    suspend fun finishSession(session: WorkoutSessionEntity, durationSec: Long) {
-        database.workoutDao().updateSession(
-            session.copy(endedAt = System.currentTimeMillis(), durationSec = durationSec)
+    suspend fun changeActiveSession(id: Long, edit: (WorkoutSessionEntity, Long) -> WorkoutSessionEntity) =
+        database.withTransaction {
+            val dao = database.workoutDao()
+            dao.getActiveSession()?.takeIf { it.id == id }?.let {
+                dao.updateSession(edit(it, System.currentTimeMillis()))
+            }
+        }
+
+    data class FinishedWorkout(val session: WorkoutSessionEntity, val sets: List<WorkoutSetEntity>)
+
+    suspend fun finishSession(id: Long): FinishedWorkout? = database.withTransaction {
+        val dao = database.workoutDao()
+        val session = dao.getActiveSession()?.takeIf { it.id == id } ?: return@withTransaction null
+        val sets = dao.getSets(id)
+        if (sets.none { it.done } || sets.any { it.done && !it.canComplete() }) return@withTransaction null
+        val records = buildList {
+            sets.filter { it.done && it.canComplete() }.groupBy { it.exerciseId to it.mode }
+                .forEach { (key, rows) ->
+                    val timed = key.second == SetMode.DURATION.name
+                    val score = rows.maxOf { if (timed) it.durationSec.toDouble() else it.weightKg }
+                    val old = if (timed) dao.bestDurationBefore(key.first, id)?.toDouble()
+                        else dao.bestWeightBefore(key.first, id)
+                    if (old == null || score > old) {
+                        val kind = if (old == null) "首次基准" else "新 PR"
+                        val value = if (timed) "${score.toInt()} 秒" else if (score == 0.0) "自重" else "${score} kg"
+                        add("${rows.first().exerciseName} $kind $value")
+                    }
+                }
+        }
+        val now = System.currentTimeMillis()
+        val finished = session.copy(
+            endedAt = now, durationSec = session.elapsedSeconds(now),
+            restEndAt = null, records = records.joinToString("\n")
         )
+        dao.updateSession(finished)
+        FinishedWorkout(finished, sets)
+    }
+
+    suspend fun discardActiveSession(id: Long): Boolean = database.withTransaction {
+        if (database.workoutDao().getActiveSession()?.id != id) return@withTransaction false
+        deleteSession(id)
+        true
     }
 
     suspend fun deleteSession(id: Long) {
@@ -494,32 +671,27 @@ class ExerciseRepository(
         }
     }
 
-    /** 把一次完成的自由训练反存为计划模板（Hevy 式）：按会话组记录生成计划与计划项。 */
-    suspend fun saveSessionAsPlan(session: WorkoutSessionEntity, name: String): Long {
-        val sets = database.workoutDao().getSets(session.id)
-        val planId = createPlan(name)
-        sets.groupBy { it.exerciseId }
-            .entries.sortedBy { entry -> entry.value.minOf { it.sortOrder } }
-            .forEach { (exerciseId, exSets) ->
-                val doneSets = exSets.filter { it.done }.ifEmpty { exSets }
-                val first = doneSets.firstOrNull()
-                addItem(
-                    PlanItemEntity(
-                        planId = planId,
-                        exerciseId = exerciseId,
-                        sets = doneSets.size,
-                        // 计时类动作反存时写回「N秒」，与模板口径一致
-                        reps = when {
-                            first == null -> "12"
-                            first.durationSec > 0 -> "${first.durationSec}秒"
-                            else -> first.reps.toString()
-                        },
-                        sortOrder = exSets.minOf { it.sortOrder }
-                    )
-                )
+    suspend fun saveSessionAsPlan(session: WorkoutSessionEntity, name: String): Long =
+        database.withTransaction {
+            val rows = database.workoutDao().getSets(session.id).filter { it.done && it.canComplete() }
+            require(rows.isNotEmpty())
+            val planId = createPlan(name)
+            var order = 0
+            rows.groupBy { it.exerciseInstanceId }.values.forEach { sets ->
+                sets.sortedBy { it.setIndex }.fold(mutableListOf<Pair<String, Int>>()) { targets, set ->
+                    val target = if (set.mode == SetMode.DURATION.name) "${set.durationSec}秒" else set.reps.toString()
+                    if (targets.lastOrNull()?.first == target) {
+                        val last = targets.removeAt(targets.lastIndex)
+                        targets.add(target to last.second + 1)
+                    } else targets.add(target to 1)
+                    targets
+                }.forEach { (target, count) ->
+                    addItem(PlanItemEntity(planId = planId, exerciseId = sets.first().exerciseId,
+                        sets = count, reps = target, sortOrder = order++))
+                }
             }
-        return planId
-    }
+            planId
+        }
 
     // ---------- 体重 ----------
     fun observeWeights(): Flow<List<WeightLogEntity>> = database.weightDao().observeAll()
@@ -536,22 +708,6 @@ class ExerciseRepository(
 
     suspend fun saveProfile(profile: ProfileEntity) = database.profileDao().upsert(profile)
 
-    // ---------- 跨 Tab 的"去训练"请求 ----------
-    // 日历里点"去训练"时把计划 id 放进来，训练页消费后清空。
-    // 之前 Calendar 只是跳到 training Tab，计划根本没传过去，用户还得手动再选一次。
-    private val _requestedPlanId = MutableStateFlow<Long?>(null)
-    val requestedPlanId: StateFlow<Long?> = _requestedPlanId.asStateFlow()
-
-    fun requestPlan(planId: Long) {
-        _requestedPlanId.value = planId
-    }
-
-    fun consumeRequestedPlan(): Long? {
-        val id = _requestedPlanId.value
-        _requestedPlanId.value = null
-        return id
-    }
-
     // ---------- 计划模板 ----------
 
     fun planTemplates(): List<PlanTemplate> = planTemplates
@@ -562,7 +718,7 @@ class ExerciseRepository(
      * 套用计划模板：按训练日各新建一个计划（多日模板命名为「模板名 · 日名」），
      * 返回新建的计划数量。套用后是普通计划，可自由改名、改动作、排日历。
      */
-    suspend fun applyPlanTemplate(template: PlanTemplate): Int {
+    suspend fun applyPlanTemplate(template: PlanTemplate): Int = database.withTransaction {
         var created = 0
         for (day in template.days) {
             val planName = if (template.days.size > 1) {
@@ -584,7 +740,7 @@ class ExerciseRepository(
             }
             created++
         }
-        return created
+        created
     }
 
     // ---------- 食谱 ----------
@@ -595,7 +751,7 @@ class ExerciseRepository(
 
     /** 全部食谱（内置 + 用户自建）：UI 统一订阅这个流，自建增删改会实时刷新。 */
     fun observeAllRecipes(): Flow<List<Recipe>> =
-        database.userRecipeDao().observeAll().map { userList ->
+        combine(database.userRecipeDao().observeAll(), catalogs) { userList, _ ->
             recipes + userList.map { it.toRecipe() }
         }
 
@@ -612,13 +768,27 @@ class ExerciseRepository(
     )
 
     /** 保存用户食谱：id 形如 user_N 时更新（含整表替换食材），否则新建。返回数据库 id。 */
-    suspend fun saveUserRecipe(recipe: Recipe): Long {
+    suspend fun saveUserRecipe(recipe: Recipe): RecipeSaveResult {
+        if (recipe.title.isBlank() || recipe.ingredients.isEmpty() ||
+            recipe.ingredients.any { it.gram !in 0.1..5000.0 || foodById(it.foodId) == null })
+            return RecipeSaveResult.ValidationFailed
+        return try {
+            database.withTransaction { writeRecipe(recipe) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            android.util.Log.e("FitnessRepository", "Recipe save failed", error)
+            RecipeSaveResult.WriteFailed
+        }
+    }
+
+    private suspend fun writeRecipe(recipe: Recipe): RecipeSaveResult {
         val dao = database.userRecipeDao()
         val tagsJoined = recipe.tags.joinToString(",")
         val stepsJoined = recipe.steps.joinToString("\n")
         val dbId = if (recipe.id.startsWith("user_")) {
-            val id = recipe.id.removePrefix("user_").toLong()
-            val existing = dao.getRecipe(id) ?: return -1
+            val id = recipe.id.removePrefix("user_").toLongOrNull() ?: return RecipeSaveResult.Missing
+            val existing = dao.getRecipe(id) ?: return RecipeSaveResult.Missing
             dao.updateRecipe(
                 existing.copy(
                     title = recipe.title,
@@ -652,7 +822,7 @@ class ExerciseRepository(
                 )
             )
         }
-        return dbId
+        return RecipeSaveResult.Saved(dbId)
     }
 
     /** 删除用户自建食谱（内置食谱 id 不以 user_ 开头，调用无副作用）。 */
@@ -681,23 +851,24 @@ class ExerciseRepository(
         return NutritionTotals(energy, protein, carbs, fat)
     }
 
-    /**
-     * 把食谱加入今日指定餐次：逐食材各写一条食物日志，返回实际写入条数。
-     * 之后在今日页可逐条改克数或删除，与手工添加无区别。
-     */
-    suspend fun addRecipeToToday(recipe: Recipe, scale: Double, meal: String): Int =
-        addRecipeToDate(recipe, scale, DateKeys.today(), meal)
-
-    /** 把食谱整单加入指定日期的指定餐次（主页补记、加食物页选食谱都走这里）。 */
-    suspend fun addRecipeToDate(recipe: Recipe, scale: Double, dateKey: String, meal: String): Int {
-        var written = 0
-        for (ing in recipe.ingredients) {
-            val food = foodById(ing.foodId) ?: continue
-            addFoodLog(food, ing.gram * scale, dateKey, meal)
-            written++
+    suspend fun addRecipeToDate(recipe: Recipe, scale: Double, target: MealTarget, operationId: String): Int =
+        mealBatch(operationId) {
+            require(recipe.ingredients.isNotEmpty()) { "食谱没有食材" }
+            val rows = recipe.ingredients.map { ingredient ->
+                val food = requireNotNull(foodById(ingredient.foodId)) { "缺少食材：${ingredient.foodId}" }
+                val grams = ingredient.gram * scale
+                require(grams in 0.1..5000.0) { "食材重量超出范围" }
+                val factor = grams / 100
+                FoodLogEntity(
+                    dateKey = target.date, meal = target.meal, foodId = food.id, foodName = food.name,
+                    amountGram = grams, energy = food.energy * factor, protein = food.protein * factor,
+                    carbs = food.carbs * factor, fat = food.fat * factor, batchId = operationId
+                )
+            }
+            val now = System.currentTimeMillis()
+            rows.forEachIndexed { index, row -> database.foodLogDao().insert(row.copy(addedAt = now + index)) }
+            rows.size
         }
-        return written
-    }
 
     companion object {
         /** 快速添加（只填热量）记录的 foodId 标记，不对应食物库中的真实食物。 */

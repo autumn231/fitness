@@ -4,6 +4,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import androidx.room.Index
 import androidx.room.Relation
 
 @Entity(tableName = "favorites")
@@ -70,9 +71,10 @@ data class FoodLogEntity(
     val fat: Double,
     // 餐次（早餐/午餐/晚餐/加餐）：v4 起记录的第一层结构，不再是事后标签。
     // 迁移时旧记录统一填「加餐」，新记录由 UI 按时间段推断、可改。
-    @ColumnInfo(defaultValue = "加餐")
+    @ColumnInfo(defaultValue = "'加餐'")
     val meal: String = "加餐",
-    val addedAt: Long = System.currentTimeMillis()
+    val addedAt: Long = System.currentTimeMillis(),
+    val batchId: String? = null
 )
 
 /** 常用餐模板：把一餐存为命名餐，下次整餐一键带入（MyFitnessPal 的 Save Meal）。 */
@@ -80,7 +82,8 @@ data class FoodLogEntity(
 data class MealTemplateEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val operationId: String? = null
 )
 
 /** 常用餐的条目快照（字段与食物日志对齐，应用模板时复制为当天的日志行）。 */
@@ -107,7 +110,7 @@ data class MealTemplateWithItems(
  * 一次训练会话：点「开始训练」即建行，练完写 endedAt/durationSec。
  * 训练从此有历史，日历完成标记、Previous 内联、总结页都读这张表。
  */
-@Entity(tableName = "workout_sessions")
+@Entity(tableName = "workout_sessions", indices = [Index(value = ["activeGuard"], unique = true)])
 data class WorkoutSessionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val planId: Long? = null,          // 来源计划（自由训练为 null）
@@ -115,7 +118,14 @@ data class WorkoutSessionEntity(
     val dateKey: String,
     val startedAt: Long,
     val endedAt: Long? = null,         // null = 进行中
-    val durationSec: Long = 0
+    val durationSec: Long = 0,
+    val scheduleId: String? = null,
+    val pausedAt: Long? = null,
+    @ColumnInfo(defaultValue = "0") val pausedMillis: Long = 0,
+    val restEndAt: Long? = null,
+    @ColumnInfo(defaultValue = "0") val parked: Boolean = false,
+    @ColumnInfo(defaultValue = "1") val activeGuard: Int = 1,
+    @ColumnInfo(defaultValue = "''") val records: String = ""
 )
 
 /** 训练组记录：会话内每个动作的每一组（重量/次数/是否完成）。 */
@@ -132,7 +142,10 @@ data class WorkoutSetEntity(
     @ColumnInfo(defaultValue = "0")
     val durationSec: Int = 0,
     val done: Boolean = false,
-    val sortOrder: Int = 0             // 动作在会话内的出现顺序
+    val sortOrder: Int = 0,
+    @ColumnInfo(defaultValue = "0") val exerciseInstanceId: Int = sortOrder,
+    @ColumnInfo(defaultValue = "'REPS'") val mode: String = "REPS",
+    val timerStartedAt: Long? = null
 )
 
 /** 体重记录：一天一条（dateKey 主键），可改。 */
@@ -185,3 +198,9 @@ data class UserRecipeWithItems(
     @Relation(parentColumn = "id", entityColumn = "recipeId")
     val items: List<UserRecipeItemEntity>
 )
+
+@Entity(tableName = "energy_targets")
+data class EnergyTargetEntity(@PrimaryKey val effectiveDate: String, val kcal: Int?)
+
+@Entity(tableName = "meal_operations")
+data class MealOperationEntity(@PrimaryKey val id: String, val count: Int)

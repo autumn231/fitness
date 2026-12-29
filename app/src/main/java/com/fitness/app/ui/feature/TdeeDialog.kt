@@ -1,10 +1,13 @@
 package com.fitness.app.ui.feature
 
+import androidx.compose.ui.text.input.ImeAction
+import com.fitness.app.data.RecordingNumber
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +37,19 @@ fun TdeeDialog(
 ) {
     var text by remember { mutableStateOf(if (overrideKcal > 0) overrideKcal.toString() else "") }
     var error by remember { mutableStateOf<String?>(null) }
+    val submit: () -> Unit = {
+        val t = text.trim()
+        when {
+            t.isEmpty() -> onSaveOverride(0)
+            else -> {
+                val v = RecordingNumber.integer(t, 800, 8000)
+                when {
+                    v == null -> error = "请输入 800 ~ 8000 之间的数值"
+                    else -> onSaveOverride(v)
+                }
+            }
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("每日热量目标 (TDEE)") },
@@ -60,14 +76,15 @@ fun TdeeDialog(
                 OutlinedTextField(
                     value = text,
                     onValueChange = { s ->
-                        text = s.filter { it.isDigit() }.take(5)
+                        text = s.take(24)
                         error = null
                     },
                     label = { Text("手动覆盖 (kcal，可留空)") },
                     singleLine = true,
                     isError = error != null,
                     supportingText = error?.let { { Text(it) } },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -77,20 +94,7 @@ fun TdeeDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                val t = text.trim()
-                when {
-                    t.isEmpty() -> onSaveOverride(0)
-                    else -> {
-                        val v = t.toIntOrNull()
-                        when {
-                            v == null -> error = "请输入数字"
-                            v !in 800..8000 -> error = "请输入 800 ~ 8000 之间的数值"
-                            else -> onSaveOverride(v)
-                        }
-                    }
-                }
-            }) { Text("保存") }
+            TextButton(onClick = submit) { Text("保存") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("取消") }
