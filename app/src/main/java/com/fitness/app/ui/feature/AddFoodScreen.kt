@@ -1,5 +1,8 @@
 package com.fitness.app.ui.feature
 
+import com.fitness.app.data.findPage
+import com.fitness.app.data.indexForSearch
+
 import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -82,10 +85,10 @@ fun AddFoodScreen(
     val snackbar = remember { SnackbarHostState() }
 
     var query by rememberSaveable { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<Food>>(emptyList()) }
-    LaunchedEffect(query, catalogStatus) {
-        results = if (query.isBlank()) emptyList() else repo.searchFoods(query, limit = 50)
+    val page = catalogSearch(query, catalogStatus) {
+        repo.searchFoods(query, limit = 50)
     }
+    val results = page.rows
 
     // 最近/最常吃：(食物, 上次克数)
     var recentFoods by remember { mutableStateOf<List<Pair<Food, Double>>>(emptyList()) }
@@ -109,8 +112,15 @@ fun AddFoodScreen(
     val templates by repo.observeMealTemplates()
         .collectAsStateWithLifecycle(initialValue = emptyList())
 
-    val recipes by repo.observeAllRecipes()
-        .collectAsStateWithLifecycle(initialValue = repo.recipes())
+    val recipeIndex by remember(repo) { repo.observeRecipeSearch() }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val templateIndex = remember(templates) { templates.indexForSearch { listOf(it.template.name) } }
+    val recipePage = catalogSearch(query, recipeIndex) {
+        recipeIndex.findPage(query, if (query.isBlank()) Int.MAX_VALUE else 50)
+    }
+    val templatePage = catalogSearch(query, templateIndex) {
+        templateIndex.findPage(query, if (query.isBlank()) Int.MAX_VALUE else 50)
+    }
 
     val target = remember(dateKey, meal) { MealTarget(dateKey, meal) }
     var selectedFood by remember { mutableStateOf<Food?>(null) }
@@ -134,10 +144,9 @@ fun AddFoodScreen(
     var pending by remember { mutableStateOf<MealAddition?>(null) }
     var submitting by remember { mutableStateOf(false) }
     val q = query.trim()
-    val shownTemplates = templates.filter { it.template.name.contains(q, ignoreCase = true) }
-    val shownRecipes = recipes.filter {
-        it.title.contains(q, true) || it.category.contains(q, true) || it.tags.any { tag -> tag.contains(q, true) }
-    }
+    val shownTemplates = templatePage.rows
+    val shownRecipes = recipePage.rows
+    val searching = page.pending || recipePage.pending || templatePage.pending
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -145,18 +154,16 @@ fun AddFoodScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("添加食物 · $meal", fontWeight = FontWeight.SemiBold)
+                        Text("添加食物", fontWeight = FontWeight.SemiBold)
                         Text(
-                            text = dateKey,
+                            text = mealLabel(dateKey, meal),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
+                    com.fitness.app.ui.common.BackButton(onBack)
                 }
             )
         },
@@ -179,7 +186,7 @@ fun AddFoodScreen(
                     placeholder = { Text("搜索食物、食谱、常用餐") },
                     leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp)
+                    shape = MaterialTheme.shapes.medium
                 )
             }
 
@@ -210,7 +217,7 @@ fun AddFoodScreen(
 
             }
             if (shownTemplates.isNotEmpty()) {
-                item { SectionHeader(title = "常用餐") }
+                item { SectionHeader(title = if (q.isBlank()) "常用餐" else templatePage.label("常用餐")) }
                 items(shownTemplates, key = { "template_${it.template.id}" }) { template ->
                     MealTemplateRow(
                         template = template,
@@ -232,7 +239,7 @@ fun AddFoodScreen(
                 }
             }
             if (shownRecipes.isNotEmpty()) {
-                item { SectionHeader(title = "食谱") }
+                item { SectionHeader(title = if (q.isBlank()) "食谱" else recipePage.label("食谱")) }
                 items(shownRecipes, key = { "recipe_" + it.id }) { recipe ->
                     RecipePickRow(repo, recipe, onApply = {
                         pending = MealAddition(recipe.title, "按食谱的 1 份追加", UUID.randomUUID().toString()) {
@@ -242,13 +249,18 @@ fun AddFoodScreen(
                 }
             }
             if (q.isNotBlank() && results.isNotEmpty()) {
-                item { SectionHeader(title = "食物") }
+                item { SectionHeader(title = page.label("食物")) }
                 items(results, key = { "food_${it.id}" }) { food ->
                     FoodCard(food, onClick = { selectedFood = food },
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                 }
+            } else if (q.isNotBlank() && searching) {
+                item { Text("正在搜索…", Modifier.padding(16.dp)) }
             } else if (q.isNotBlank() && shownTemplates.isEmpty() && shownRecipes.isEmpty()) {
-                item { EmptyState(title = "未找到食物、食谱或常用餐", subtitle = "试试其他关键词") }
+                item {
+                    EmptyState(title = "未找到食物、食谱或常用餐", subtitle = "试试其他关键词")
+                    ClearSearchAction(onClick = { query = "" })
+                }
             }
 
         }
@@ -333,7 +345,7 @@ private fun RecentFoodRow(
         )
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -345,7 +357,7 @@ private fun RecentFoodRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "上次 ${lastGrams.toInt()}g · ${food.energy.toInt()} kcal / 100g",
+                    text = "上次 ${lastGrams.grams()} · ${food.energy.kcal()} / 100 g",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -379,7 +391,7 @@ private fun MealTemplateRow(
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -391,7 +403,7 @@ private fun MealTemplateRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${template.items.size} 样 · 共 ${totalKcal.toInt()} kcal，点按整餐加入",
+                    text = "${template.items.size} 样 · 共 ${totalKcal.kcal()}，点按整餐加入",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                 )
@@ -427,7 +439,7 @@ private fun RecipePickRow(
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -439,7 +451,7 @@ private fun RecipePickRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${recipe.ingredients.size} 样食材 · 约 ${totals.energy.toInt()} kcal，点按整单加入",
+                    text = "${recipe.ingredients.size} 样食材 · 约 ${totals.energy.kcal()}，点按整单加入",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                 )

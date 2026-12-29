@@ -24,12 +24,12 @@ class WeightViewModel(
 
     /** 按 dateKey 升序：末条是最新。 */
     val weights: StateFlow<List<WeightLogEntity>> = repo.observeWeights()
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val trend: StateFlow<TrendConclusion> = weights
         .map { Trends.weightTrend(it) }
         .stateIn(
-            viewModelScope, SharingStarted.Eagerly,
+            viewModelScope, SharingStarted.WhileSubscribed(5_000),
             Trends.weightTrend(emptyList())
         )
 
@@ -60,10 +60,10 @@ class WeightViewModel(
         _deleteTarget.value = null
     }
 
-    fun saveWeight(dateKey: String, kg: Double) {
-        viewModelScope.launch { repo.setWeight(dateKey, kg) }
-        _showAdd.value = false
-        _editTarget.value = null
+    fun weightOn(date: String) = repo.observeWeightOn(date)
+
+    suspend fun saveWeight(dateKey: String, kg: Double) {
+        repo.setWeight(dateKey, kg)
     }
 
     fun confirmDelete() {

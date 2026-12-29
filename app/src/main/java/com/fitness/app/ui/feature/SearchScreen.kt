@@ -1,6 +1,5 @@
 package com.fitness.app.ui.feature
 
-import com.fitness.app.i18n.searchExercises
 import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -80,31 +79,31 @@ fun SearchScreen(
 
     val favoriteRows by remember(repo) { repo.observeFavorites() }.collectAsState(initial = emptyList())
     val recentRows by remember(repo) { repo.observeRecents() }.collectAsState(initial = emptyList())
-    var onlyRecent by remember { mutableStateOf(false) }
-    var onlyFavorites by remember { mutableStateOf(false) }
+    var onlyRecent by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var onlyFavorites by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val ids = when {
         onlyFavorites -> favoriteRows.map { it.exerciseId }.toSet()
         onlyRecent -> recentRows.map { it.exerciseId }.toSet()
         else -> null
     }
-    val results = remember(query, ids, catalogStatus, selectedBodyParts, selectedEquipments, selectedTargets) {
-        searchExercises(exercises, query, selectedBodyParts, selectedEquipments, selectedTargets, ids)
+    val page = catalogSearch(query, ids, catalogStatus, selectedBodyParts, selectedEquipments, selectedTargets) {
+        repo.searchExercises(query, selectedBodyParts, selectedEquipments, selectedTargets, ids)
     }
+    val results = page.rows
 
     val filterCount = selectedBodyParts.size + selectedEquipments.size + selectedTargets.size
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("搜索", fontWeight = FontWeight.SemiBold) },
+                title = { Text("动作库", fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
                     if (onBack != null) {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                        }
+                        com.fitness.app.ui.common.BackButton(onBack)
                     }
                 },
                 actions = {
+                    TextButton(onClick = { onNavigate(Destinations.Favorites.route) }) { Text("我的收藏") }
                     IconButton(onClick = { showFilter = true }) {
                         if (filterCount > 0) {
                             BadgedBox(badge = { Badge { Text(filterCount.toString()) } }) {
@@ -137,18 +136,26 @@ fun SearchScreen(
                     }
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp)
+                shape = MaterialTheme.shapes.medium
             )
 
-            Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = onlyFavorites, onClick = { onlyFavorites = !onlyFavorites; onlyRecent = false }, label = { Text("收藏") })
-                FilterChip(selected = onlyRecent, onClick = { onlyRecent = !onlyRecent; onlyFavorites = false }, label = { Text("最近") })
+                FilterChip(selected = onlyRecent, onClick = { onlyRecent = !onlyRecent; onlyFavorites = false }, label = { Text("最近浏览") })
             }
-            if (results.isEmpty()) {
+            if (page.pending) {
+                Text("正在搜索…", Modifier.padding(16.dp))
+            } else if (results.isEmpty()) {
+                if (catalogStatus == ExerciseRepository.CatalogStatus.Ready) {
+                    ClearSearchAction(onClick = {
+                        query = ""; onlyFavorites = false; onlyRecent = false
+                        selectedBodyParts = emptySet(); selectedEquipments = emptySet(); selectedTargets = emptySet()
+                    }, label = "清除筛选")
+                }
                 EmptyState(title = when (catalogStatus) { ExerciseRepository.CatalogStatus.Loading -> "正在加载动作库…"; ExerciseRepository.CatalogStatus.Failed -> "动作库加载失败"; else -> "未找到相关动作" }, subtitle = "试试其他关键词或筛选条件")
             } else {
                 Text(
-                    text = "找到 ${results.size} 个动作",
+                    text = page.label("动作"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
@@ -156,7 +163,7 @@ fun SearchScreen(
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(results, key = { it.id }) { ex ->
                         ExerciseCard(
@@ -266,8 +273,8 @@ private fun FilterSection(
         modifier = Modifier.padding(vertical = 8.dp)
     )
     FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.padding(bottom = 8.dp)
     ) {
         options.forEach { opt ->

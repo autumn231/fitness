@@ -97,12 +97,12 @@ data class TabItem(
     val selectedIcon: ImageVector
 )
 
-// 5 Tab：今日 / 营养 / 训练(正中间) / 搜索 / 我的（日历自 v3.8 起改为子页，从主页进入）
+// 5 Tab：今日 / 营养 / 训练(正中间) / 动作库 / 我的（日历自 v3.8 起改为子页，从主页进入）
 val tabs: List<TabItem> = listOf(
     TabItem(Destinations.Home, "今日", Icons.Outlined.Home, Icons.Filled.Home),
     TabItem(Destinations.Nutrition, "营养", Icons.Outlined.LocalDining, Icons.Filled.LocalDining),
     TabItem(Destinations.Training, "训练", Icons.Outlined.PlayCircle, Icons.Filled.PlayCircle),
-    TabItem(Destinations.Search, "搜索", Icons.Outlined.Search, Icons.Filled.Search),
+    TabItem(Destinations.Search, "动作库", Icons.Outlined.Search, Icons.Filled.Search),
     TabItem(Destinations.Profile, "我的", Icons.Outlined.Person, Icons.Filled.Person)
 )
 

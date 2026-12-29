@@ -99,9 +99,7 @@ fun RecipeEditorScreen(
                 TopAppBar(
                     title = { Text("编辑食谱", fontWeight = FontWeight.SemiBold) },
                     navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                        }
+                        com.fitness.app.ui.common.BackButton(onBack)
                     }
                 )
             }
@@ -118,9 +116,7 @@ fun RecipeEditorScreen(
                 TopAppBar(
                     title = { Text("编辑食谱", fontWeight = FontWeight.SemiBold) },
                     navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                        }
+                        com.fitness.app.ui.common.BackButton(onBack)
                     }
                 )
             }
@@ -170,11 +166,10 @@ private fun RecipeEditorForm(
     var error by remember { mutableStateOf<String?>(null) }
 
     val catalogStatus = repo.catalogs.collectAsState().value[ExerciseRepository.Catalog.Foods]
-    val searchResults = remember(foodQuery, catalogStatus) {
-        val q = foodQuery.trim()
-        if (q.isEmpty()) emptyList()
-        else repo.allFoods().filter { it.name.contains(q) }.take(15)
+    val page = catalogSearch(foodQuery, catalogStatus) {
+        repo.searchFoods(foodQuery, limit = 15)
     }
+    val searchResults = page.rows
 
     val grams = ingredients.map { RecordingNumber.grams(it.gramText) }
     val badRow = ingredients.indices.firstOrNull { grams[it] == null || repo.foodById(ingredients[it].foodId) == null }
@@ -204,15 +199,13 @@ private fun RecipeEditorForm(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
+                    com.fitness.app.ui.common.BackButton(onBack)
                 }
             )
         },
         bottomBar = {
             Surface(shadowElevation = 8.dp) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                     error?.let {
                         Text(
                             it,
@@ -272,7 +265,7 @@ private fun RecipeEditorForm(
             }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(EDITOR_CATEGORIES) { cat ->
+                    items(EDITOR_CATEGORIES, key = { it }) { cat ->
                         FilterChip(
                             selected = category == cat,
                             onClick = { category = cat },
@@ -282,7 +275,7 @@ private fun RecipeEditorForm(
                 }
             }
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
                         value = minutesText,
                         onValueChange = { minutesText = it.filter { ch -> ch.isDigit() } },
@@ -311,7 +304,7 @@ private fun RecipeEditorForm(
                     )
                     Spacer(Modifier.weight(1f))
                     Text(
-                        "约 ${totals.energy.toInt()} 千卡 · 蛋白质 ${fmtGram(totals.protein)} 克",
+                        "约 ${totals.energy.kcal()} · 蛋白质 ${fmtGram(totals.protein)} g",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -364,7 +357,13 @@ private fun RecipeEditorForm(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-            items(searchResults, key = { it.id }) { food ->
+            if (foodQuery.isNotBlank()) {
+                item { Text(if (page.pending) "正在搜索…" else page.label("食物")) }
+                if (!page.pending && page.total == 0) {
+                    item { ClearSearchAction(onClick = { foodQuery = "" }) }
+                }
+            }
+            items(if (foodQuery.isBlank()) emptyList() else searchResults, key = { "food_${it.id}" }) { food ->
                 Surface(
                     shape = CardShape,
                     color = MaterialTheme.colorScheme.surfaceVariant,
@@ -381,13 +380,13 @@ private fun RecipeEditorForm(
                         }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(food.name, style = MaterialTheme.typography.bodyMedium)
                         Spacer(Modifier.weight(1f))
                         Text(
-                            "${food.energy.toInt()} 千卡/100克",
+                            "${food.energy.kcal()}/100 g",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -417,4 +416,4 @@ private fun RecipeEditorForm(
 }
 
 private fun fmtGram(v: Double): String =
-    if (v == v.toLong().toDouble()) v.toLong().toString() else "%.1f".format(v)
+    v.display(1)

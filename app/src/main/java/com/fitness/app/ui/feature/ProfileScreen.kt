@@ -86,31 +86,24 @@ fun ProfileScreen(
                     .fillMaxWidth()
                     .padding(16.dp)
                     .clip(CardShape)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.primary,
-                                MaterialTheme.colorScheme.secondary
-                            )
-                        )
-                    )
+                    .background(MaterialTheme.colorScheme.surface)
                     .clickable { onNavigate(Destinations.ProfileEdit.route) }
             ) {
                 Row(
-                    modifier = Modifier.padding(20.dp),
+                    modifier = Modifier.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
                             .size(56.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.22f)),
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Person,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(28.dp)
                         )
                     }
@@ -120,14 +113,14 @@ fun ProfileScreen(
                             text = "健身爱好者",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         val summaryParts = buildList {
                             profile?.heightCm?.takeIf { it > 0 }?.let {
-                                add("身高 ${if (it % 1.0 == 0.0) it.toInt() else it}cm")
+                                add("身高 ${it.display(1)} cm")
                             }
-                            latestWeight?.let { add("体重 ${formatKg(it.weightKg)}kg") }
-                            if (budget > 0) add("目标 ${budget} 千卡/天")
+                            latestWeight?.let { add("体重 ${it.weightKg.kg()}") }
+                            if (budget > 0) add("目标 ${budget} kcal/天")
                         }
                         Text(
                             text = if (summaryParts.isNotEmpty()) {
@@ -136,7 +129,7 @@ fun ProfileScreen(
                                 "点这里完善档案，自动算每日热量目标"
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.92f)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -147,7 +140,7 @@ fun ProfileScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 StatCard(title = "收藏", value = favoritesCount, modifier = Modifier.weight(1f))
                 StatCard(title = "训练", value = finishedCount, modifier = Modifier.weight(1f))
@@ -166,7 +159,7 @@ fun ProfileScreen(
             ProfileItem(
                 icon = Icons.Outlined.FitnessCenter,
                 title = "体重进度",
-                subtitle = latestWeight?.let { "最新 ${formatKg(it.weightKg)} kg · ${it.dateKey}" } ?: "还没有记录，点开记一条",
+                subtitle = latestWeight?.let { "最新 ${it.weightKg.kg()} · ${it.dateKey}" } ?: "还没有记录，点开记一条",
                 onClick = { onNavigate(Destinations.Weight.route) }
             )
             ProfileItem(

@@ -28,12 +28,62 @@ class RoomRecordingTest {
     @Test fun upgradeV4() = verifyMigration(4)
     @Test fun upgradeV5() = verifyMigration(5)
     @Test fun upgradeV6() = verifyMigration(6)
+    @Test fun upgradeV7() = verifyMigration(7)
+
+    @Test fun migration7To8PreservesEveryTableAndUsesIndexes() = runBlocking {
+        withDatabase { name ->
+            val before = fixture(name, 7).use { snapshot(it.readableDatabase) }
+            assertTrue("Every v7 application table should contain fixture data",
+                before.filterKeys { !it.startsWith("sqlite_") }.values.all { it.isNotEmpty() })
+            AppDatabase.builder(context, name).build().useDatabase { room ->
+                withContext(Dispatchers.IO) {
+                    val db = room.openHelper.writableDatabase
+                    assertEquals(8, db.version)
+                    assertEquals(before, snapshot(db))
+                    assertIndexUsed(db, "index_food_logs_dateKey_meal_addedAt",
+                        "SELECT * FROM food_logs WHERE dateKey = '2026-01-01' AND meal = '加餐' ORDER BY addedAt")
+                    assertIndexUsed(db, "index_workout_sessions_dateKey_endedAt",
+                        "SELECT * FROM workout_sessions WHERE dateKey = '2026-01-01' AND endedAt IS NOT NULL")
+                    assertIndexUsed(db, "index_workout_sets_sessionId_sortOrder_setIndex",
+                        "SELECT * FROM workout_sets WHERE sessionId = 1 ORDER BY sortOrder, setIndex")
+                }
+                assertEquals(listOf(DailyIntake("2026-01-01", 42.5)),
+                    room.foodLogDao().observeDailyIntake("2026-01-01", "2026-06-29").first())
+                assertEquals(71.25, room.weightDao().observeOn("2026-01-01").first()!!.weightKg, 0.0)
+                assertEquals(2L, room.workoutDao().getActiveSession()!!.id)
+            }
+        }
+    }
+
+    private fun snapshot(db: SupportSQLiteDatabase): Map<String, List<List<String?>>> {
+        val tables = db.query("""
+            SELECT name FROM sqlite_master
+            WHERE type = 'table' AND name NOT IN ('room_master_table', 'android_metadata')
+            ORDER BY name
+        """.trimIndent()).use { rows ->
+            buildList { while (rows.moveToNext()) add(rows.getString(0)) }
+        }
+        return tables.associateWith { table ->
+            db.query("SELECT * FROM `$table` ORDER BY rowid").use { rows ->
+                buildList {
+                    while (rows.moveToNext()) add((0 until rows.columnCount).map { rows.getString(it) })
+                }
+            }
+        }
+    }
+
+    private fun assertIndexUsed(db: SupportSQLiteDatabase, index: String, sql: String) {
+        val plan = db.query("EXPLAIN QUERY PLAN $sql").use { rows ->
+            buildList { while (rows.moveToNext()) add(rows.getString(3)) }
+        }
+        assertTrue("$index was not used: $plan", plan.any { index in it })
+    }
 
     private fun verifyMigration(version: Int) = runBlocking {
         withDatabase { name ->
             fixture(name, version).close()
             AppDatabase.builder(context, name).build().useDatabase { db ->
-                val log = db.foodLogDao().observeByDate("2026-01-01").first().single()
+                val log = db.foodLogDao().observeByDate("2026-01-01").first().single { it.id == 1L }
                 assertEquals(40.0, log.energy, 0.0)
                 assertEquals("加餐", log.meal)
                 assertEquals(7L, db.planDao().observePlans().first().single().plan.id)
@@ -45,7 +95,7 @@ class RoomRecordingTest {
                     val old = db.workoutDao().getSets(1).single()
                     assertEquals(42.0, old.weightKg, 0.0)
                     assertEquals(3, old.exerciseInstanceId)
-                    assertEquals(if (version == 6) SetMode.DURATION.name else SetMode.REPS.name, old.mode)
+                    assertEquals(if (version >= 6) SetMode.DURATION.name else SetMode.REPS.name, old.mode)
                 }
             }
         }
@@ -209,6 +259,32 @@ class RoomRecordingTest {
                         if (version >= 6) {
                             AppDatabase.MIGRATION_5_6.migrate(db)
                             db.execSQL("UPDATE workout_sets SET durationSec = 60")
+                        }
+                        if (version >= 7) {
+                            AppDatabase.MIGRATION_6_7.migrate(db)
+                            db.execSQL("INSERT INTO weight_logs VALUES ('2026-01-01', 71.25, 42)")
+                            db.execSQL("INSERT INTO user_profile VALUES (1, 'F', 1990, 170, 1.375)")
+                            db.execSQL("INSERT INTO energy_targets VALUES ('2026-01-01', 1850)")
+                            db.execSQL("INSERT INTO meal_operations VALUES ('batch', 1)")
+                            db.execSQL("INSERT INTO meal_templates (id, name, createdAt, operationId) VALUES (1, '常用加餐', 4, 'batch')")
+                            db.execSQL("""
+                                INSERT INTO meal_template_items (id, templateId, foodId, foodName,
+                                    amountGram, energy, protein, carbs, fat)
+                                VALUES (1, 1, 'apple', '苹果', 60, 40, 0, 10, 0)
+                            """.trimIndent())
+                            db.execSQL("INSERT INTO favorites VALUES ('row', 2)")
+                            db.execSQL("INSERT INTO recents VALUES ('row', 3)")
+                            db.execSQL("INSERT INTO plan_items VALUES (1, 7, 'row', 3, '8', 0)")
+                            db.execSQL("INSERT INTO calendar_plans VALUES ('2026-01-02', 7, 2)")
+                            db.execSQL("INSERT INTO user_recipes VALUES (1, '苹果', '', 1, '', '', 2)")
+                            db.execSQL("INSERT INTO user_recipe_items VALUES (1, 1, 'apple', 33, '', 0)")
+                            db.execSQL("""
+                                INSERT INTO food_logs (dateKey, foodId, foodName, amountGram, energy,
+                                    protein, carbs, fat, addedAt, meal, batchId)
+                                VALUES ('2026-01-01', 'quick_add', '今日追加', 0, 2.5, 0, 0, 0, 2, '加餐', 'batch'),
+                                       ('2025-12-31', 'quick_add', '窗口外', 0, 90, 0, 0, 0, 3, '加餐', NULL),
+                                       ('2026-06-30', 'quick_add', '未来', 0, 90, 0, 0, 0, 4, '加餐', NULL)
+                            """.trimIndent())
                         }
                     }
                     override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {

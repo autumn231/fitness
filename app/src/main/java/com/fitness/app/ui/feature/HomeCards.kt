@@ -29,7 +29,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import com.fitness.app.ui.theme.BrandInk
 import com.fitness.app.ui.theme.Orange
 import com.fitness.app.ui.theme.Coral
 import androidx.compose.ui.text.font.FontWeight
@@ -41,8 +40,19 @@ import com.fitness.app.ui.viewmodel.HomeCardConfig
 import com.fitness.app.ui.viewmodel.HomeCards
 
 /** 热量总账卡：余额 = 目标 − 已记录摄入。 */
+fun missingFields(profile: com.fitness.app.data.local.ProfileEntity?, weight: Double?,
+                  year: Int = java.time.LocalDate.now().year) = buildList {
+    if (profile?.sex !in listOf("M", "F")) add("性别")
+    if (year - (profile?.birthYear ?: 0) !in 10..100) add("出生年")
+    if ((profile?.heightCm ?: 0.0) <= 0) add("身高")
+    if ((weight ?: 0.0) <= 0) add("体重")
+}
+
 @Composable
 fun BudgetCard(
+    missing: List<String>,
+    onProfile: () -> Unit,
+    onWeight: () -> Unit,
     energy: com.fitness.app.data.DailyEnergySummary,
     historical: Boolean,
     protein: Double,
@@ -54,99 +64,50 @@ fun BudgetCard(
     val budget = energy.target ?: 0
     val intake = energy.intake
     val remaining = energy.balance ?: 0.0
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(16.dp)
-            .clip(CardShape)
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        Orange, Coral
-                    )
-                )
-            )
-            .clickable(onClick = onClick)
-    ) {
-        Column(modifier = Modifier.padding(20.dp)) {
-            if (budget <= 0) {
-                Text(
-                    text = if (historical) "历史目标未知" else "每日热量目标未设置",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = BrandInk
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "已记录摄入 ${intake.toInt()} kcal",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = BrandInk
-                )
-            } else {
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (remaining >= 0) "低于目标" else "高于目标",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = BrandInk
-                        )
-                        Text(
-                            text = "${kotlin.math.abs(remaining).toInt()}",
-                            style = MaterialTheme.typography.displayMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = BrandInk
-                        )
-                        Text(
-                            text = "kcal",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = BrandInk
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        BudgetStat("目标", "$budget")
-                        BudgetStat("已摄入", "${intake.toInt()}")
-                        BudgetStat("训练消耗（估算）", "${energy.workoutEstimate}")
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                val denom = budget
-                LinearProgressIndicator(
-                    progress = { (intake / denom).toFloat().coerceIn(0f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(CircleShape),
-                    color = BrandInk,
-                    trackColor = BrandInk.copy(alpha = 0.25f)
-                )
-                Spacer(Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    MacroProgress("蛋白质", protein, budget * 0.25 / 4)
-                    MacroProgress("碳水", carbs, budget * 0.50 / 4)
-                    MacroProgress("脂肪", fat, budget * 0.25 / 9)
-                }
+    com.fitness.app.ui.common.MetricCard(modifier.padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(when {
+                budget <= 0 -> "已记录摄入"
+                remaining < 0 -> "超过目标"
+                else -> "剩余热量"
+            }, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            if (!historical) TextButton(onClick = onClick) {
+                Text(if (budget > 0) "调整目标" else "设置目标")
             }
         }
-    }
-}
-
-@Composable
-private fun BudgetStat(label: String, value: String) {
-    Row {
-        Text(
-            text = "$label ",
-            style = MaterialTheme.typography.labelMedium,
-            color = BrandInk
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            color = BrandInk
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                (if (budget > 0) kotlin.math.abs(remaining) else intake).display(),
+                style = MaterialTheme.typography.displayMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(" kcal", style = MaterialTheme.typography.titleMedium)
+        }
+        if (budget > 0) {
+            Text("摄入 ${intake.display()} / $budget kcal", style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(8.dp))
+            LinearProgressIndicator(
+                progress = { (intake / budget).toFloat().coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)
+            )
+            Spacer(Modifier.height(16.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                MacroProgress("蛋白质", protein, budget * 0.25 / 4)
+                MacroProgress("碳水", carbs, budget * 0.50 / 4)
+                MacroProgress("脂肪", fat, budget * 0.25 / 9)
+            }
+        } else if (historical) {
+            Text("历史目标未知")
+        } else if (missing.isNotEmpty()) {
+            Text("自动估算还需填写${missing.joinToString("、")}", style = MaterialTheme.typography.bodyMedium)
+            Row {
+                if ("体重" in missing) TextButton(onClick = onWeight) { Text("记录体重") }
+                if (missing.any { it != "体重" }) TextButton(onClick = onProfile) { Text("完善档案") }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text("运动消耗估算 ${energy.workoutEstimate} kcal · 未计入余额",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -154,15 +115,15 @@ private fun BudgetStat(label: String, value: String) {
 private fun MacroProgress(label: String, eaten: Double, target: Double) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
-            text = "${eaten.toInt()} / ${target.toInt()}g",
+            text = "${eaten.display()} / ${target.grams()}",
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Bold,
-            color = BrandInk
+            color = MaterialTheme.colorScheme.onSurface
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = BrandInk
+            color = MaterialTheme.colorScheme.onSurface
         )
     }
 }

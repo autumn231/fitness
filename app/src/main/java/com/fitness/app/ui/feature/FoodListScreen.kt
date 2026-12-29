@@ -44,22 +44,18 @@ fun FoodListScreen(
     onOpenFood: (String) -> Unit
 ) {
     val catalogStatus = repo.catalogs.collectAsState().value[ExerciseRepository.Catalog.Foods]
-    val allInCategory = remember(category, catalogStatus) { repo.foodsByCategory(category) }
-    var query by remember { mutableStateOf("") }
-    val results = remember(allInCategory.size, query) {
-        val q = query.trim().lowercase()
-        if (q.isBlank()) allInCategory
-        else allInCategory.filter { it.name.lowercase().contains(q) || it.subcategory.lowercase().contains(q) }
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    val page = catalogSearch(query, category, catalogStatus) {
+        repo.searchFoods(query, if (query.isBlank()) Int.MAX_VALUE else 50, category)
     }
+    val results = page.rows
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("$category · ${target.date} ${target.meal}", fontWeight = FontWeight.SemiBold) },
+                title = { Column { Text(category, maxLines = 1); Text(mealLabel(target.date, target.meal), style = MaterialTheme.typography.labelMedium) } },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
+                    com.fitness.app.ui.common.BackButton(onBack)
                 }
             )
         }
@@ -83,10 +79,15 @@ fun FoodListScreen(
                     }
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp)
+                shape = MaterialTheme.shapes.medium
             )
 
-            if (results.isEmpty()) {
+            if (page.pending) {
+                Text("正在搜索…", Modifier.padding(16.dp))
+            } else if (results.isEmpty()) {
+                if (catalogStatus == ExerciseRepository.CatalogStatus.Ready && query.isNotBlank()) {
+                    ClearSearchAction(onClick = { query = "" })
+                }
                 when (catalogStatus) {
                     ExerciseRepository.CatalogStatus.Loading, null -> EmptyState(title = "正在读取食物库", subtitle = "")
                     ExerciseRepository.CatalogStatus.Failed -> EmptyState(title = "食物库读取失败", subtitle = "可在页面上方重试")
@@ -94,7 +95,7 @@ fun FoodListScreen(
                 }
             } else {
                 Text(
-                    text = "${results.size} 个食物",
+                    text = page.label("食物"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
@@ -102,7 +103,7 @@ fun FoodListScreen(
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(results, key = { it.id }) { food ->
                         FoodCard(

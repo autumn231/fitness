@@ -1,5 +1,7 @@
 package com.fitness.app.ui.feature
 
+import androidx.compose.material3.TextButton
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,7 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import com.fitness.app.ui.theme.BrandInk
 import com.fitness.app.ui.theme.Orange
 import com.fitness.app.ui.theme.Coral
 import androidx.compose.ui.text.font.FontWeight
@@ -63,7 +64,7 @@ fun PlanSelector(
                 shape = CardShape,
                 color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
             ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                     Text(
                         text = pw.plan.name,
                         style = MaterialTheme.typography.titleSmall,
@@ -130,96 +131,38 @@ fun PlanPreviewCard(
     }
 }
 
-/** 总用时卡片：渐变背景 + 大号计时 + 暂停/继续/重置 */
 @Composable
 fun TotalTimeCard(
-    totalSeconds: Long,
-    running: Boolean,
+    vm: com.fitness.app.ui.viewmodel.TrainingViewModel,
     completed: Int,
     total: Int,
-    unitLabel: String = "个动作",
+    unitLabel: String,
     onToggle: () -> Unit,
     onReset: () -> Unit
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(CardShape)
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        Orange, Coral
-                    )
-                )
-            )
-            .padding(24.dp)
-    ) {
-        Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "总用时",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = BrandInk,
-                    modifier = Modifier.weight(1f)
-                )
-                Surface(
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.22f)
-                ) {
-                    Text(
-                        text = if (running) "训练中" else "已暂停",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = BrandInk,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
+    com.fitness.app.ui.common.MetricCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                SessionClock(vm)
+                Text("已完成 $completed / $total $unitLabel", style = MaterialTheme.typography.bodyMedium)
             }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = formatClock(totalSeconds),
-                style = MaterialTheme.typography.displaySmall,
-                fontWeight = FontWeight.Bold,
-                color = BrandInk
-            )
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = "已完成 $completed / $total $unitLabel",
-                style = MaterialTheme.typography.bodyMedium,
-                color = BrandInk
-            )
-            Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    onClick = onToggle,
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.White,
-                        contentColor = BrandInk
-                    )
-                ) {
-                    Icon(
-                        imageVector = if (running) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (running) "暂停" else "开始")
-                }
-                FilledTonalButton(
-                    onClick = onReset,
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = Color.White.copy(alpha = 0.22f),
-                        contentColor = BrandInk
-                    )
-                ) {
-                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("同步")
-                }
+            TextButton(onClick = onToggle) {
+                Text(if (vm.timerRunning.collectAsStateWithLifecycle().value) "暂停" else "继续")
             }
+            TextButton(onClick = onReset) { Text("同步") }
+        }
+        if (total > 0) {
+            Spacer(Modifier.height(12.dp))
+            androidx.compose.material3.LinearProgressIndicator(
+                progress = { completed.toFloat() / total }, modifier = Modifier.fillMaxWidth())
         }
     }
+}
+
+@Composable
+private fun SessionClock(vm: com.fitness.app.ui.viewmodel.TrainingViewModel) {
+    Text(formatClock(vm.totalSeconds.collectAsStateWithLifecycle().value),
+        style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
 }
 
 /** 组间歇卡片：倒计时数字 + 进度条 + 预设时长按钮 */
@@ -258,7 +201,7 @@ fun RestTimerCard(
             )
 
             Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(
                     onClick = onToggle,
                     modifier = Modifier.weight(1f),
@@ -302,7 +245,7 @@ fun RestTimerCard(
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 10.dp),
+                            modifier = Modifier.padding(vertical = 8.dp),
                             textAlign = TextAlign.Center
                         )
                     }

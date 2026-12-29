@@ -72,7 +72,7 @@ fun ProfileEditScreen(
         sex = profile!!.sex
         birthYearText = profile!!.birthYear.takeIf { it > 0 }?.toString() ?: ""
         heightText = profile!!.heightCm.takeIf { it > 0 }?.let {
-            if (it % 1.0 == 0.0) it.toInt().toString() else it.toString()
+            it.inputText()
         } ?: ""
         activityFactor = profile!!.activityFactor
         initialized = true
@@ -91,9 +91,7 @@ fun ProfileEditScreen(
             TopAppBar(
                 title = { Text("个人档案", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
+                    com.fitness.app.ui.common.BackButton(onBack)
                 }
             )
         },
@@ -184,7 +182,7 @@ fun ProfileEditScreen(
                             style = MaterialTheme.typography.bodyMedium
                         )
                         previewTdee > 0 -> Text(
-                            "约 $previewTdee 千卡/天",
+                            "约 $previewTdee kcal/天",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )

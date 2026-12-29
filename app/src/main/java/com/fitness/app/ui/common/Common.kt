@@ -1,6 +1,14 @@
 package com.fitness.app.ui.common
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.testTag
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import com.fitness.app.ui.theme.Spacing
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +52,13 @@ import com.fitness.app.ui.theme.CardShape
 import com.fitness.app.ui.theme.ChipShape
 import com.fitness.app.ui.theme.ImageShape
 
+fun assetImageRequest(
+    context: android.content.Context,
+    path: String
+): ImageRequest.Builder = ImageRequest.Builder(context)
+    .data("file:///android_asset/$path")
+    .crossfade(false)
+
 /** 从 assets 加载图片的统一封装（gif 也会自动播放） */
 @Composable
 fun LocalAssetImage(
@@ -53,10 +68,7 @@ fun LocalAssetImage(
     contentScale: ContentScale = ContentScale.Crop
 ) {
     val context = LocalContext.current
-    val request = ImageRequest.Builder(context)
-        .data("file:///android_asset/$path")
-        .crossfade(true)
-        .build()
+    val request = remember(context, path) { assetImageRequest(context, path).build() }
     AsyncImage(
         model = request,
         contentDescription = contentDescription,
@@ -75,6 +87,7 @@ fun ExerciseCard(
     Card(
         modifier = modifier
             .fillMaxWidth()
+            .testTag("exercise_${exercise.id}")
             .clickable(onClick = onClick),
         shape = CardShape,
         colors = CardDefaults.cardColors(
@@ -102,7 +115,7 @@ fun ExerciseCard(
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(Spacing.row))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = exercise.displayName(),
@@ -169,7 +182,7 @@ fun SectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = Spacing.page, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -184,7 +197,7 @@ fun SectionHeader(
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.Medium,
-                modifier = Modifier.clickable(onClick = onAction)
+                modifier = Modifier.clickable(onClick = onAction).sizeIn(minWidth = Spacing.touch, minHeight = Spacing.touch).padding(vertical = 12.dp)
             )
         }
     }
@@ -201,13 +214,13 @@ fun EmptyState(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(40.dp),
+            .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Box(
             modifier = Modifier
-                .size(96.dp)
+                .size(64.dp)
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center
@@ -283,5 +296,51 @@ fun InfoRow(label: String, value: String) {
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface
         )
+    }
+}
+
+@Composable
+fun RecordRow(content: @Composable RowScope.() -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().sizeIn(minHeight = Spacing.touch)
+            .padding(horizontal = Spacing.row, vertical = Spacing.gap),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content
+    )
+}
+
+@Composable
+fun MetricCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    BorderedCard(modifier) { Column(Modifier.padding(Spacing.card)) { content() } }
+}
+
+@Composable
+fun LoadingState(label: String) {
+    RecordRow {
+        androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        Spacer(Modifier.width(Spacing.gap))
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+fun RetryState(message: String, retry: () -> Unit) {
+    RecordRow {
+        Text(message, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+        TextButton(onClick = retry) { Text("重试") }
+    }
+}
+
+@Composable
+fun DangerAction(label: String, onClick: () -> Unit) {
+    TextButton(onClick, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+        Text(label)
+    }
+}
+
+@Composable
+fun BackButton(onBack: () -> Unit) {
+    androidx.compose.material3.IconButton(onClick = onBack, modifier = Modifier.size(Spacing.touch)) {
+        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
     }
 }

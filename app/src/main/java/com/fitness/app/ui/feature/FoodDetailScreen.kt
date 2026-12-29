@@ -99,9 +99,7 @@ fun FoodDetailScreen(
     if (food == null) {
         Scaffold(topBar = {
             TopAppBar(title = { Text("食物详情") }, navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                }
+                com.fitness.app.ui.common.BackButton(onBack)
             })
         }) { inner ->
             Box(Modifier.fillMaxSize().padding(inner), contentAlignment = Alignment.Center) {
@@ -133,11 +131,9 @@ fun FoodDetailScreen(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
-                title = { Text("营养详情", fontWeight = FontWeight.SemiBold) },
+                title = { Column { Text("营养详情"); Text(mealLabel(targetDate, selectedMeal), style = MaterialTheme.typography.labelMedium) } },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
+                    com.fitness.app.ui.common.BackButton(onBack)
                 }
             )
         }
@@ -149,7 +145,7 @@ fun FoodDetailScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
-            // Hero 卡片：食物名 + 每 100g 4 大营养
+            // Hero 卡片：食物名 + 每 100 g 4 大营养
             FoodHeroCard(food = food)
 
             // 摄入克数输入
@@ -182,15 +178,15 @@ fun FoodDetailScreen(
                             label = { Text("可食部重量（g）") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = MaterialTheme.shapes.medium,
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(Modifier.width(12.dp))
                         // 快捷按钮
                         Column {
-                            QuickPill("100g") { amountText = "100" }
+                            QuickPill("100 g") { amountText = "100" }
                             Spacer(Modifier.height(4.dp))
-                            QuickPill("200g") { amountText = "200" }
+                            QuickPill("200 g") { amountText = "200" }
                         }
                     }
                     Spacer(Modifier.height(12.dp))
@@ -223,10 +219,10 @@ fun FoodDetailScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        NutrientBadge(label = "能量", value = "${(food.energy * factor).toInt()}", unit = "kcal")
-                        NutrientBadge(label = "蛋白", value = "${(food.protein * factor).toInt()}", unit = "g")
-                        NutrientBadge(label = "碳水", value = "${(food.carbs * factor).toInt()}", unit = "g")
-                        NutrientBadge(label = "脂肪", value = "${(food.fat * factor).toInt()}", unit = "g")
+                        NutrientBadge(label = "能量", value = "${(food.energy * factor).display()}", unit = "kcal")
+                        NutrientBadge(label = "蛋白", value = "${(food.protein * factor).display(1)}", unit = "g")
+                        NutrientBadge(label = "碳水", value = "${(food.carbs * factor).display(1)}", unit = "g")
+                        NutrientBadge(label = "脂肪", value = "${(food.fat * factor).display(1)}", unit = "g")
                     }
                     Spacer(Modifier.height(14.dp))
                     Button(
@@ -236,12 +232,12 @@ fun FoodDetailScreen(
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
-                        Text("加入 $targetDate · $selectedMeal")
+                        Text(mealLabel(targetDate, selectedMeal))
                     }
                 }
             }
 
-            // 详细营养信息（每 100g）
+            // 详细营养信息（每 100 g）
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -256,23 +252,23 @@ fun FoodDetailScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = "每 100g 营养成分",
+                        text = "每 100 g 营养成分",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(Modifier.height(6.dp))
-                    InfoRow(label = "可食部", value = "${food.edible.toInt()}%")
-                    InfoRow(label = "能量", value = "${food.energy.toInt()} kcal (${(food.energy * 4.184).toInt()} kJ)")
-                    InfoRow(label = "蛋白质", value = "${food.protein} g")
-                    InfoRow(label = "脂肪", value = "${food.fat} g")
-                    InfoRow(label = "碳水化合物", value = "${food.carbs} g")
-                    InfoRow(label = "膳食纤维", value = "${food.fiber} g")
-                    InfoRow(label = "胆固醇", value = "${food.cholesterol.toInt()} mg")
-                    InfoRow(label = "钙", value = "${food.calcium.toInt()} mg")
+                    InfoRow(label = "可食部", value = "${food.edible.display()}%")
+                    InfoRow(label = "能量", value = "${food.energy.kcal()} (${(food.energy * 4.184).display()} kJ)")
+                    InfoRow(label = "蛋白质", value = "${food.protein.grams()}")
+                    InfoRow(label = "脂肪", value = "${food.fat.grams()}")
+                    InfoRow(label = "碳水化合物", value = "${food.carbs.grams()}")
+                    InfoRow(label = "膳食纤维", value = "${food.fiber.grams()}")
+                    InfoRow(label = "胆固醇", value = "${food.cholesterol.display()} mg")
+                    InfoRow(label = "钙", value = "${food.calcium.display()} mg")
                     InfoRow(label = "铁", value = "${food.iron} mg")
-                    InfoRow(label = "钠", value = "${food.sodium.toInt()} mg")
-                    InfoRow(label = "钾", value = "${food.potassium.toInt()} mg")
-                    InfoRow(label = "维生素 C", value = "${food.vitaminC.toInt()} mg")
+                    InfoRow(label = "钠", value = "${food.sodium.display()} mg")
+                    InfoRow(label = "钾", value = "${food.potassium.display()} mg")
+                    InfoRow(label = "维生素 C", value = "${food.vitaminC.display()} mg")
                     if (food.remark.isNotBlank()) {
                         InfoRow(label = "备注", value = food.remark)
                     }
@@ -296,42 +292,35 @@ private fun FoodHeroCard(food: Food) {
             .fillMaxWidth()
             .padding(16.dp)
             .clip(CardShape)
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        MaterialTheme.colorScheme.primary,
-                        MaterialTheme.colorScheme.secondary
-                    )
-                )
-            )
+            .background(MaterialTheme.colorScheme.surface)
     ) {
         Icon(
             imageVector = Icons.Outlined.LocalDining,
             contentDescription = null,
-            tint = Color.White.copy(alpha = 0.14f),
+            tint = MaterialTheme.colorScheme.surfaceVariant,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = 16.dp, end = 20.dp)
                 .size(110.dp)
         )
-        Column(modifier = Modifier.padding(20.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
             Text(
                 text = food.name,
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
-                color = Color.White
+                color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(Modifier.height(4.dp))
             Text(
                 text = "${food.category} · ${food.subcategory}",
                 style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.92f)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(16.dp))
             Text(
-                text = "每 100g 能量 ${food.energy.toInt()} kcal（详细成分见下方）",
+                text = "每 100 g 能量 ${food.energy.kcal()}（详细成分见下方）",
                 style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.92f)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -342,7 +331,7 @@ private fun NutrientBadge(label: String, value: String, unit: String) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(com.fitness.app.ui.theme.ImageShape)
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {

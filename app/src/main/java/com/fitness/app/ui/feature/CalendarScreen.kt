@@ -90,9 +90,7 @@ fun CalendarScreen(
                 title = { Text("日历", fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
                     if (onBack != null) {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                        }
+                        com.fitness.app.ui.common.BackButton(onBack)
                     }
                 }
             )
@@ -135,7 +133,7 @@ fun CalendarScreen(
                         planName = selectedPlan?.plan?.name,
                         planItemCount = selectedPlan?.items?.size ?: 0,
                         finishedSummary = finishedByDate[selectedDateKey]?.let { s ->
-                            val mins = (s.durationSec / 60).toInt()
+                            val mins = (s.durationSec / 60.0).display()
                             "已完成训练：${s.planName.ifBlank { "自由训练" }} · ${mins} 分钟"
                         },
                         onSetPlan = { showPicker = true },

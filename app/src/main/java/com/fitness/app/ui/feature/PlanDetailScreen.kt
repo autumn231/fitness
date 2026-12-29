@@ -93,9 +93,7 @@ fun PlanDetailScreen(
             TopAppBar(
                 title = { Text(pw?.plan?.name ?: "训练计划", fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
+                    com.fitness.app.ui.common.BackButton(onBack)
                 },
                 actions = {
                     IconButton(onClick = onEdit, enabled = plan != null) {
@@ -132,7 +130,7 @@ fun PlanDetailScreen(
                         .fillMaxSize()
                         .padding(inner),
                     contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (plan.plan.note.isNotBlank()) {
                         item {
@@ -144,7 +142,7 @@ fun PlanDetailScreen(
                                 Text(
                                     text = plan.plan.note,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.padding(14.dp)
+                                    modifier = Modifier.padding(12.dp)
                                 )
                             }
                         }
@@ -210,7 +208,7 @@ private fun PlanItemRow(
             MaterialTheme.colorScheme.outlineVariant
         )
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
@@ -258,7 +256,7 @@ private fun PlanItemRow(
             Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedTextField(

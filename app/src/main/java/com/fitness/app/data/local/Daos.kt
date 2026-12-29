@@ -97,6 +97,8 @@ interface CalendarDao {
     suspend fun clear()
 }
 
+data class DailyIntake(val dateKey: String, val kcal: Double)
+
 @Dao
 interface FoodLogDao {
     @Query("SELECT * FROM food_logs WHERE dateKey = :dateKey ORDER BY addedAt DESC")
@@ -112,7 +114,10 @@ interface FoodLogDao {
     @Query("SELECT amountGram FROM food_logs WHERE foodId = :foodId AND amountGram BETWEEN 0.1 AND 5000 ORDER BY addedAt DESC, id DESC LIMIT 1")
     suspend fun lastFoodAmount(foodId: String): Double?
 
-    /** 全部记录（趋势统计按天聚合用）。 */
+    /** 仅汇总指定日期窗口内有记录的天。 */
+    @Query("SELECT dateKey, SUM(energy) AS kcal FROM food_logs WHERE dateKey BETWEEN :from AND :through GROUP BY dateKey")
+    fun observeDailyIntake(from: String, through: String): Flow<List<DailyIntake>>
+
     @Query("SELECT * FROM food_logs ORDER BY dateKey ASC, addedAt ASC")
     fun observeAll(): Flow<List<FoodLogEntity>>
 
@@ -174,6 +179,12 @@ interface MealTemplateDao {
 
 @Dao
 interface WorkoutDao {
+    @Query("SELECT * FROM workout_sessions WHERE dateKey = :date ORDER BY startedAt DESC")
+    fun observeDaySessions(date: String): Flow<List<WorkoutSessionEntity>>
+
+    @Query("SELECT * FROM workout_sessions WHERE dateKey BETWEEN :from AND :through AND endedAt IS NOT NULL")
+    fun observeCompletedSessions(from: String, through: String): Flow<List<WorkoutSessionEntity>>
+
     @Query("SELECT * FROM workout_sessions ORDER BY startedAt DESC")
     fun observeSessions(): Flow<List<WorkoutSessionEntity>>
 
@@ -274,6 +285,15 @@ interface WorkoutDao {
 interface WeightDao {
     @Query("SELECT * FROM weight_logs ORDER BY dateKey ASC")
     fun observeAll(): Flow<List<WeightLogEntity>>
+
+    @Query("SELECT * FROM weight_logs WHERE dateKey = :date")
+    fun observeOn(date: String): Flow<WeightLogEntity?>
+
+    @Query("SELECT * FROM weight_logs WHERE dateKey BETWEEN :from AND :through ORDER BY dateKey")
+    fun observeWindow(from: String, through: String): Flow<List<WeightLogEntity>>
+
+    @Query("SELECT * FROM weight_logs ORDER BY dateKey DESC LIMIT 2")
+    fun observeLatestPair(): Flow<List<WeightLogEntity>>
 
     @Query("SELECT * FROM weight_logs ORDER BY dateKey DESC LIMIT 1")
     fun observeLatest(): Flow<WeightLogEntity?>

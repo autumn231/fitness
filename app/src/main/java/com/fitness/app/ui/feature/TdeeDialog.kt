@@ -1,5 +1,8 @@
 package com.fitness.app.ui.feature
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+
 import androidx.compose.ui.text.input.ImeAction
 import com.fitness.app.data.RecordingNumber
 import androidx.compose.foundation.layout.Column
@@ -54,7 +57,7 @@ fun TdeeDialog(
         onDismissRequest = onDismiss,
         title = { Text("每日热量目标 (TDEE)") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 when {
                     overrideKcal > 0 -> Text(
                         text = "当前使用手动设置：$overrideKcal kcal。清空输入并保存可恢复自动计算。",
@@ -85,7 +88,7 @@ fun TdeeDialog(
                     supportingText = error?.let { { Text(it) } },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { submit() }),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (onEditProfile != null) {

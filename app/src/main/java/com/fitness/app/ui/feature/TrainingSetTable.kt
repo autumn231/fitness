@@ -69,11 +69,11 @@ fun ExerciseSetCard(
     onRemoveExercise: () -> Unit
 ) {
     BorderedCard {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .clip(ImageShape)
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .clickable(onClick = onOpenDetail)
@@ -133,7 +133,7 @@ fun ExerciseSetCard(
                     set = set,
                     timed = set.mode == SetMode.DURATION.name,
                     previousText = prev?.let {
-                        if (it.mode == SetMode.DURATION.name) "${it.durationSec}秒" else "${formatKg(it.weightKg)}×${it.reps}"
+                        if (it.mode == SetMode.DURATION.name) "${it.durationSec} 秒" else "${it.weightKg.kg()} × ${it.reps}"
                     } ?: "—",
                     onUpdate = onUpdateSet,
                     onToggleDone = { onToggleDone(set) }
@@ -145,7 +145,7 @@ fun ExerciseSetCard(
                                 Text(if (set.timerStartedAt == null) "开始计时" else "停止计时")
                             }
                         }
-                        if (set.done) TextButton(onClick = { onDeleteDoneSet(set) }) { Text("删除已完成组") }
+                        if (set.done) com.fitness.app.ui.common.DangerAction("删除已完成组") { onDeleteDoneSet(set) }
                     }
                 }
             } }
@@ -164,6 +164,7 @@ private fun SetCellText(text: String, modifier: Modifier = Modifier) {
         text = text,
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         modifier = modifier
     )
 }
@@ -176,15 +177,15 @@ private fun SetRow(
     onUpdate: (WorkoutSetEntity, SetField, String) -> Unit,
     onToggleDone: () -> Unit
 ) {
-    var weightText by remember(set.id) {
-        mutableStateOf(if (set.weightKg % 1.0 == 0.0) set.weightKg.toInt().toString() else set.weightKg.toString())
+    var weightText by androidx.compose.runtime.saveable.rememberSaveable(set.id) {
+        mutableStateOf(set.weightKg.inputText())
     }
-    var repsText by remember(set.id) {
+    var repsText by androidx.compose.runtime.saveable.rememberSaveable(set.id) {
         mutableStateOf(if (timed) set.durationSec.toString() else set.reps.toString())
     }
     val focus = LocalFocusManager.current
     val metric = if (timed) SetField.DURATION else SetField.REPS
-    var timerWasRunning by remember(set.id) { mutableStateOf(set.timerStartedAt != null) }
+    var timerWasRunning by androidx.compose.runtime.saveable.rememberSaveable(set.id) { mutableStateOf(set.timerStartedAt != null) }
     LaunchedEffect(set.timerStartedAt) {
         if (timerWasRunning && set.timerStartedAt == null && timed) {
             repsText = set.durationSec.toString()
@@ -194,19 +195,21 @@ private fun SetRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 3.dp),
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = (set.setIndex + 1).toString(),
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             modifier = Modifier.width(28.dp)
         )
         Text(
             text = previousText,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             modifier = Modifier.width(64.dp)
         )
         OutlinedTextField(
@@ -220,7 +223,7 @@ private fun SetRow(
             keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Next) }),
             isError = weightText.isNotBlank() && RecordingNumber.setValue(SetField.WEIGHT, weightText) == null,
             enabled = !set.done,
-            shape = RoundedCornerShape(10.dp),
+            shape = MaterialTheme.shapes.small,
             modifier = Modifier.weight(1f)
         )
         Spacer(Modifier.width(8.dp))
@@ -235,10 +238,10 @@ private fun SetRow(
             keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
             isError = repsText.isNotBlank() && RecordingNumber.setValue(metric, repsText) == null,
             enabled = !set.done && set.timerStartedAt == null,
-            shape = RoundedCornerShape(10.dp),
+            shape = MaterialTheme.shapes.small,
             modifier = Modifier.weight(1f)
         )
-        IconButton(onClick = onToggleDone) {
+        IconButton(onClick = onToggleDone, modifier = Modifier.size(48.dp)) {
             Icon(
                 imageVector = Icons.Filled.Check,
                 contentDescription = if (set.done) "取消完成" else "完成这组",

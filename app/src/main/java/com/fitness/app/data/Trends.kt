@@ -3,6 +3,7 @@ package com.fitness.app.data
 import com.fitness.app.data.local.FoodLogEntity
 import com.fitness.app.data.local.WeightLogEntity
 import com.fitness.app.data.local.WorkoutSessionEntity
+import com.fitness.app.ui.feature.kcal
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import kotlin.math.abs
@@ -27,6 +28,8 @@ object Trends {
 
     private fun insufficient(key: String, reason: String) =
         TrendConclusion(key, "数据不足，继续记录", reason, enoughData = false)
+
+    fun windowStart(today: LocalDate): LocalDate = today.minusDays(2 * WINDOW_DAYS - 1)
 
     private fun windows(today: LocalDate): Pair<ClosedRange<LocalDate>, ClosedRange<LocalDate>> {
         val start = today.minusDays(WINDOW_DAYS - 1)
@@ -70,8 +73,14 @@ object Trends {
     }
 
     fun intakeTrend(logs: List<FoodLogEntity>, today: LocalDate = LocalDate.now()): TrendConclusion {
+        return dailyIntakeTrend(logs.groupBy { it.dateKey }.map { (date, rows) ->
+            com.fitness.app.data.local.DailyIntake(date, rows.sumOf { it.energy })
+        }, today)
+    }
+
+    fun dailyIntakeTrend(rows: List<com.fitness.app.data.local.DailyIntake>, today: LocalDate): TrendConclusion {
         val (recent, prior) = windows(today)
-        val daily = logs.groupBy { DateKeys.parse(it.dateKey) }.mapValues { (_, rows) -> rows.sumOf { it.energy } }
+        val daily = rows.associate { DateKeys.parse(it.dateKey) to it.kcal }
         val current = daily.filterKeys { it != null && it in recent }
         val previous = daily.filterKeys { it != null && it in prior }
         if (current.size < 3 || previous.size < 3)
@@ -86,7 +95,7 @@ object Trends {
             else -> "摄入平稳"
         }
         return TrendConclusion("intake", headline,
-            "有记录日均值 · 近期 ${mean.toInt()} kcal（${current.size}/90 天）· 前期 ${previousMean.toInt()} kcal（${previous.size}/90 天）", true)
+            "有记录日均值 · 近期 ${mean.kcal()}（${current.size}/90 天）· 前期 ${previousMean.kcal()}（${previous.size}/90 天）", true)
     }
 }
 

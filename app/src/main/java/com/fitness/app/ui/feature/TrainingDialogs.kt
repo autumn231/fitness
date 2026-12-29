@@ -1,7 +1,9 @@
 package com.fitness.app.ui.feature
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+
 import androidx.compose.material3.FilterChip
-import com.fitness.app.i18n.searchExercises
 import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -10,7 +12,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -62,9 +68,9 @@ fun SessionSummaryDialog(
         onDismissRequest = onDismiss,
         title = { Text("训练完成 🎉") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("时长：${formatClock(summary.durationSec)}")
-                Text("总容量：${formatKg(summary.volumeKg)} kg")
+                Text("总容量：${summary.volumeKg.kg()}")
                 Text("完成组数：${summary.doneSets} / ${summary.totalSets} 组")
                 summary.prs.forEach { pr ->
                     Text(
@@ -81,7 +87,7 @@ fun SessionSummaryDialog(
                             onValueChange = { planName = it.take(30) },
                             label = { Text("计划名称") },
                             singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = MaterialTheme.shapes.medium,
                             modifier = Modifier.fillMaxWidth()
                         )
                     } else {
@@ -116,7 +122,7 @@ fun HistoryRow(
 ) {
     BorderedCard(onClick = onClick) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -154,46 +160,41 @@ fun HistoryDetailDialog(
     LaunchedEffect(session.id) { sets = repo.sessionSets(session.id) }
     val grouped = sets.groupBy { it.exerciseInstanceId }
         .entries.sortedBy { e -> e.value.minOf { it.sortOrder } }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(session.planName.ifBlank { "自由训练" }) },
-        text = {
-            Column(
-                modifier = Modifier.heightIn(max = 420.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "${session.dateKey} · 时长 ${formatClock(session.durationSec)} · 总容量 ${
-                        formatKg(sets.filter { it.done && it.mode == SetMode.REPS.name }.sumOf { it.weightKg * it.reps })
-                    } kg",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                session.records.lineSequence().filter { it.isNotBlank() }.forEach { Text(it) }
-                grouped.forEach { (_, exSets) ->
-                    Column {
-                        Text(
-                            text = exSets.first().exerciseName,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        exSets.sortedBy { it.setIndex }.forEach { s ->
-                            val result = if (s.mode == SetMode.DURATION.name) "${s.durationSec} 秒"
-                                else "${formatKg(s.weightKg)} kg × ${s.reps} 次"
-                            Text(
-                                text = "第 ${s.setIndex + 1} 组：$result${if (s.done) " ✓" else ""}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
+    TrainingSheet(session.planName.ifBlank { "自由训练" }, onDismiss) {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item("summary") {
+                Text("${session.dateKey} · ${formatClock(session.durationSec)} · 总容量 " +
+                    "${sets.filter { it.done && it.mode == SetMode.REPS.name }.sumOf { it.weightKg * it.reps }.kg()}")
+                if (session.records.isNotBlank()) Text(session.records, color = MaterialTheme.colorScheme.primary)
+            }
+            grouped.forEach { (instance, rows) ->
+                item("header_$instance") {
+                    Text(rows.first().exerciseName, style = MaterialTheme.typography.titleMedium)
+                }
+                items(rows.sortedBy { it.setIndex }, key = { it.id }) { set ->
+                    val result = if (set.mode == SetMode.DURATION.name) "${set.durationSec} 秒"
+                        else "${set.weightKg.kg()} × ${set.reps} 次"
+                    Text("第 ${set.setIndex + 1} 组 · $result · ${if (set.done) "已完成" else "未完成"}",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("关闭") }
         }
-    )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TrainingSheet(title: String, onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxHeight().imePadding().padding(horizontal = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1)
+                TextButton(onClick = onDismiss) { Text("关闭") }
+            }
+            content()
+        }
+    }
 }
 
 @Composable
@@ -203,62 +204,43 @@ fun ExercisePickerDialog(
     onPick: (String, SetMode) -> Unit
 ) {
     val catalogStatus = repo.catalogs.collectAsState().value[ExerciseRepository.Catalog.Exercises]
-    var query by remember { mutableStateOf("") }
-    var mode by remember { mutableStateOf(SetMode.REPS) }
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var mode by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(SetMode.REPS) }
     val favoriteRows by remember(repo) { repo.observeFavorites() }.collectAsState(initial = emptyList())
     val recentRows by remember(repo) { repo.observeRecents() }.collectAsState(initial = emptyList())
-    var onlyRecent by remember { mutableStateOf(false) }
-    var onlyFavorites by remember { mutableStateOf(false) }
+    var onlyRecent by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var onlyFavorites by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val ids = when {
         onlyFavorites -> favoriteRows.map { it.exerciseId }.toSet()
         onlyRecent -> recentRows.map { it.exerciseId }.toSet()
         else -> null
     }
-    val results = remember(query, ids, catalogStatus) {
-        searchExercises(repo.all(), query, ids = ids)
+    val page = catalogSearch(query, ids, catalogStatus) {
+        repo.searchExercises(query, ids = ids)
     }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("添加动作") },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text("搜索动作") },
-                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(selected = onlyFavorites, onClick = { onlyFavorites = !onlyFavorites; onlyRecent = false }, label = { Text("收藏") })
-                FilterChip(selected = onlyRecent, onClick = { onlyRecent = !onlyRecent; onlyFavorites = false }, label = { Text("最近") })
-            }
-                Row {
-                    SetMode.entries.forEach { option ->
-                        TextButton(onClick = { mode = option }) {
-                            Text((if (mode == option) "✓ " else "") + if (option == SetMode.REPS) "计次" else "计时")
-                        }
-                    }
-                }
-                LazyColumn(
-                    modifier = Modifier.heightIn(max = 380.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(results, key = { it.id }) { ex ->
-                        ExerciseCard(
-                            exercise = ex,
-                            onClick = {
-                                onPick(ex.id, mode)
-                            }
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("完成") }
+    val results = page.rows
+    TrainingSheet("添加动作", onDismiss) {
+        OutlinedTextField(query, { query = it }, placeholder = { Text("搜索动作、肌群、器械…") },
+            singleLine = true, modifier = Modifier.fillMaxWidth())
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = onlyFavorites, onClick = { onlyFavorites = !onlyFavorites; onlyRecent = false }, label = { Text("收藏") })
+            FilterChip(selected = onlyRecent, onClick = { onlyRecent = !onlyRecent; onlyFavorites = false }, label = { Text("最近浏览") })
         }
-    )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SetMode.entries.forEach { option ->
+                FilterChip(selected = mode == option, onClick = { mode = option },
+                    label = { Text(if (option == SetMode.REPS) "计次" else "计时") })
+            }
+            Text(if (page.pending) "正在搜索…" else page.label("动作"), Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodySmall)
+        }
+        if (!page.pending && results.isEmpty() && catalogStatus == ExerciseRepository.CatalogStatus.Ready) {
+            Text("没有匹配的动作")
+            ClearSearchAction(onClick = { query = ""; onlyFavorites = false; onlyRecent = false }, label = "清除筛选")
+        }
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(results, key = { it.id }) { ex ->
+                ExerciseCard(ex, onClick = { onPick(ex.id, mode) })
+            }
+        }
+    }
 }

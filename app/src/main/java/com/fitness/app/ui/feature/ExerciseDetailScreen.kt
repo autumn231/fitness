@@ -1,6 +1,31 @@
 package com.fitness.app.ui.feature
 
+import android.graphics.drawable.Animatable
+import android.graphics.drawable.Drawable
+import android.provider.Settings
+import android.widget.ImageView
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import coil.imageLoader
+import coil.request.CachePolicy
+import coil.request.SuccessResult
+import com.fitness.app.ui.common.assetImageRequest
+
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.TextButton
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
+import coil.compose.AsyncImage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -87,9 +112,7 @@ fun ExerciseDetailScreen(
     if (exercise == null) {
         Scaffold(topBar = {
             TopAppBar(title = { Text("动作详情") }, navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                }
+                com.fitness.app.ui.common.BackButton(onBack)
             })
         }) { inner ->
             Box(Modifier.fillMaxSize().padding(inner), contentAlignment = Alignment.Center) {
@@ -107,21 +130,8 @@ fun ExerciseDetailScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = {},
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "返回",
-                                modifier = Modifier.padding(8.dp)
-                            )
-                        }
-                    }
-                },
+                title = { Text("动作详情") },
+                navigationIcon = { com.fitness.app.ui.common.BackButton(onBack) },
                 actions = {
                     Surface(
                         shape = CircleShape,
@@ -151,42 +161,8 @@ fun ExerciseDetailScreen(
                 .padding(inner),
             contentPadding = PaddingValues(bottom = 32.dp)
         ) {
-            // 大尺寸 GIF 动图（视差效果）
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1f)
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    LocalAssetImage(
-                        path = exercise.gif_url,
-                        contentDescription = exercise.displayName(),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            // 在 graphicsLayer 的 lambda 里读取滚动偏移，
-                            // 把读取推迟到绘制阶段，避免滚动时每帧重组整页
-                            .graphicsLayer {
-                                translationY = listState.firstVisibleItemScrollOffset * 0.5f
-                            },
-                        contentScale = ContentScale.Fit
-                    )
-                    // 底部渐变蒙版
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(120.dp)
-                            .align(Alignment.BottomCenter)
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(
-                                        Color.Transparent,
-                                        MaterialTheme.colorScheme.background
-                                    )
-                                )
-                            )
-                    )
-                }
+            item("media_$exerciseId") {
+                ExerciseMedia(exercise.image, exercise.gif_url, exercise.displayName())
             }
 
             // 标题区
@@ -205,8 +181,8 @@ fun ExerciseDetailScreen(
                     )
                     Spacer(Modifier.height(12.dp))
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         ModernChip(text = bodyPartZh(exercise.body_part), style = ChipStyle.PRIMARY)
                         ModernChip(text = equipmentZh(exercise.equipment), style = ChipStyle.ACCENT)
@@ -330,7 +306,7 @@ private fun StepCard(index: Int, text: String, modifier: Modifier = Modifier) {
             MaterialTheme.colorScheme.outlineVariant
         )
     ) {
-        Row(modifier = Modifier.padding(14.dp)) {
+        Row(modifier = Modifier.padding(12.dp)) {
             Box(
                 modifier = Modifier
                     .size(36.dp)
@@ -354,6 +330,98 @@ private fun StepCard(index: Int, text: String, modifier: Modifier = Modifier) {
                     .weight(1f)
                     .padding(top = 4.dp)
             )
+        }
+    }
+}
+
+internal fun autoPlayExercise(animatorScale: Float) = animatorScale != 0f
+
+@Composable
+private fun ExerciseMedia(jpg: String, webp: String, name: String) {
+    val context = LocalContext.current
+    var playing by rememberSaveable(webp) {
+        mutableStateOf(autoPlayExercise(Settings.Global.getFloat(
+            context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f
+        )))
+    }
+    var previewReady by remember(jpg) { mutableStateOf(false) }
+    var previewFailed by remember(jpg) { mutableStateOf(false) }
+    var attempt by remember(webp) { mutableStateOf(0) }
+    var failed by remember(webp, attempt) { mutableStateOf(false) }
+    var drawable by remember(webp, attempt) { mutableStateOf<Drawable?>(null) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val lifecycleState by lifecycle.currentStateAsState()
+
+    Column {
+        BoxWithConstraints(
+            Modifier.fillMaxWidth().aspectRatio(1.25f).background(MaterialTheme.colorScheme.surface)
+                .testTag("exercise_media"),
+            contentAlignment = Alignment.Center
+        ) {
+            val (width, height) = with(LocalDensity.current) {
+                maxWidth.roundToPx().coerceAtLeast(1) to maxHeight.roundToPx().coerceAtLeast(1)
+            }
+            val preview = remember(context, jpg) { assetImageRequest(context, jpg).build() }
+            AsyncImage(
+                model = preview, contentDescription = name,
+                contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(),
+                onSuccess = { previewReady = true },
+                onError = { previewFailed = true; previewReady = true }
+            )
+            val load = previewReady && playing && lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+            LaunchedEffect(context, webp, attempt, load, width, height) {
+                if (load && drawable == null && !failed) {
+                    val request = assetImageRequest(context, webp)
+                        .size(width, height)
+                        .memoryCachePolicy(CachePolicy.DISABLED)
+                        .build()
+                    val result = context.imageLoader.execute(request)
+                    val decoded = (result as? SuccessResult)?.drawable
+                    if (decoded is Animatable) drawable = decoded else failed = true
+                }
+            }
+            drawable?.let { media ->
+                AndroidView(
+                    factory = { ImageView(it).apply { scaleType = ImageView.ScaleType.FIT_CENTER } },
+                    update = { view -> if (view.drawable !== media) view.setImageDrawable(media) },
+                    modifier = Modifier.fillMaxSize()
+                )
+                DisposableEffect(lifecycle, media, playing) {
+                    val animation = media as Animatable
+                    fun syncPlayback() {
+                        if (playing && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                            animation.start()
+                        } else animation.stop()
+                    }
+                    val observer = LifecycleEventObserver { _, _ -> syncPlayback() }
+                    lifecycle.addObserver(observer)
+                    syncPlayback()
+                    onDispose {
+                        lifecycle.removeObserver(observer)
+                        animation.stop()
+                    }
+                }
+            }
+            if (previewFailed && drawable == null && (failed || !playing)) Text("演示图不可用")
+        }
+        if (failed) {
+            Box(Modifier.testTag("exercise_media_ready")) {
+                com.fitness.app.ui.common.RetryState("动图加载失败") { attempt++ }
+            }
+        } else {
+            com.fitness.app.ui.common.RecordRow {
+                Text(when {
+                    !playing && drawable == null -> "静态预览"
+                    drawable == null -> "正在加载演示…"
+                    else -> "动作演示"
+                }, Modifier.weight(1f).then(
+                    if (previewReady && (!playing || drawable != null)) Modifier.testTag("exercise_media_ready")
+                    else Modifier
+                ))
+                TextButton(onClick = { playing = !playing }) {
+                    Text(if (playing) "暂停演示" else if (drawable == null) "播放演示" else "继续演示")
+                }
+            }
         }
     }
 }

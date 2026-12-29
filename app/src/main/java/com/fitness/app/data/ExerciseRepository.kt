@@ -1,5 +1,12 @@
 package com.fitness.app.data
 
+import com.fitness.app.i18n.displayName
+import com.fitness.app.i18n.bodyPartZh
+import com.fitness.app.i18n.equipmentZh
+import com.fitness.app.i18n.muscleZh
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.distinctUntilChanged
+
 import android.content.Context
 import androidx.room.withTransaction
 import com.fitness.app.data.local.EnergyTargetEntity
@@ -72,6 +79,14 @@ class ExerciseRepository(
     @Volatile
     private var recipeByIdMap: Map<String, Recipe> = emptyMap()
 
+    @Volatile private var exerciseSearch = emptyList<IndexedSearchRow<Exercise>>()
+    @Volatile private var foodSearch = emptyList<IndexedSearchRow<Food>>()
+    @Volatile private var recipeSearch = emptyList<IndexedSearchRow<Recipe>>()
+
+    private fun List<Recipe>.recipeIndex() = indexForSearch {
+        listOf(it.title, it.category) + it.tags
+    }
+
     enum class Catalog(val label: String) {
         Exercises("动作"), Foods("食物"), Recipes("食谱"), Templates("训练模板")
     }
@@ -91,16 +106,23 @@ class ExerciseRepository(
                     Catalog.Exercises -> AssetsLoader.loadExercises(context).also {
                         check(it.isNotEmpty())
                         byIdMap = it.associateBy { exercise -> exercise.id }
+                        exerciseSearch = it.indexForSearch { ex ->
+                            listOf(ex.name, ex.displayName(), ex.body_part, ex.equipment,
+                                ex.target, ex.muscle_group, bodyPartZh(ex.body_part),
+                                equipmentZh(ex.equipment), muscleZh(ex.target), muscleZh(ex.muscle_group))
+                        }
                         loaded = it
                     }
                     Catalog.Foods -> AssetsLoader.loadFoods(context).also {
                         check(it.isNotEmpty())
                         foodByIdMap = it.associateBy { food -> food.id }
+                        foodSearch = it.indexForSearch { food -> listOf(food.name, food.category, food.subcategory) }
                         foods = it
                     }
                     Catalog.Recipes -> AssetsLoader.loadRecipes(context).also {
                         check(it.isNotEmpty())
                         recipeByIdMap = it.associateBy { recipe -> recipe.id }
+                        recipeSearch = it.recipeIndex()
                         recipes = it
                     }
                     Catalog.Templates -> {
@@ -126,14 +148,20 @@ class ExerciseRepository(
 
     fun foodById(id: String): Food? = foodByIdMap[id]
 
-    /** 按关键词搜索食物（命中名称或子类）。 */
-    fun searchFoods(query: String, limit: Int = 200): List<Food> {
-        val q = query.trim().lowercase()
-        if (q.isBlank()) return foods.take(limit)
-        return foods.asSequence()
-            .filter { it.name.lowercase().contains(q) || it.subcategory.lowercase().contains(q) }
-            .take(limit)
-            .toList()
+    internal suspend fun searchFoods(query: String, limit: Int, category: String? = null) =
+        foodSearch.findPage(query, limit) { category == null || it.category == category }
+
+    internal suspend fun searchExercises(
+        query: String,
+        bodyParts: Set<String> = emptySet(),
+        equipments: Set<String> = emptySet(),
+        targets: Set<String> = emptySet(),
+        ids: Set<String>? = null
+    ) = exerciseSearch.findPage(query, if (query.isBlank()) Int.MAX_VALUE else 50) {
+        (ids == null || it.id in ids) &&
+            (bodyParts.isEmpty() || it.body_part in bodyParts) &&
+            (equipments.isEmpty() || it.equipment in equipments) &&
+            (targets.isEmpty() || it.target in targets)
     }
 
     /** 按大类获取食物。 */
@@ -335,12 +363,12 @@ class ExerciseRepository(
     suspend fun clearMeal(target: MealTarget) = database.foodLogDao().deleteMeal(target.date, target.meal)
 
     fun observeDayDiary(date: String): Flow<DayDiaryUiState> = combine(
-        observeFoodLogs(date), database.energyTargetDao().observeAll(), observeSessions()
+        observeFoodLogs(date), database.energyTargetDao().observeAll(), observeDaySessions(date)
     ) { rows, targets, workouts ->
         DayDiaryUiState(date, rows, DailyEnergySummary(
             effectiveEnergyTarget(date, targets),
             rows.sumOf { it.energy },
-            workouts.filter { it.dateKey == date && it.endedAt != null }.sumOf { estimateBurnKcal(it.durationSec) }
+            workouts.filter { it.endedAt != null }.sumOf { estimateBurnKcal(it.durationSec) }
         ))
     }
 
@@ -694,6 +722,21 @@ class ExerciseRepository(
         }
 
     // ---------- 体重 ----------
+    fun observeDaySessions(date: String) = database.workoutDao().observeDaySessions(date)
+
+    fun observeCompletedSessions(from: String, through: String) =
+        database.workoutDao().observeCompletedSessions(from, through)
+
+    fun observeDailyIntake(from: String, through: String) =
+        database.foodLogDao().observeDailyIntake(from, through)
+
+    fun observeWeightWindow(from: String, through: String) =
+        database.weightDao().observeWindow(from, through)
+
+    fun observeLatestWeightPair() = database.weightDao().observeLatestPair()
+
+    fun observeWeightOn(date: String) = database.weightDao().observeOn(date)
+
     fun observeWeights(): Flow<List<WeightLogEntity>> = database.weightDao().observeAll()
 
     fun observeLatestWeight(): Flow<WeightLogEntity?> = database.weightDao().observeLatest()
@@ -754,6 +797,12 @@ class ExerciseRepository(
         combine(database.userRecipeDao().observeAll(), catalogs) { userList, _ ->
             recipes + userList.map { it.toRecipe() }
         }
+
+    internal fun observeRecipeSearch(): Flow<List<IndexedSearchRow<Recipe>>> =
+        combine(
+            database.userRecipeDao().observeAll().map { rows -> rows.map { it.toRecipe() }.recipeIndex() },
+            catalogs.map { it[Catalog.Recipes] }.distinctUntilChanged()
+        ) { user, _ -> recipeSearch + user }.flowOn(Dispatchers.Default)
 
     private fun UserRecipeWithItems.toRecipe(): Recipe = Recipe(
         id = "user_${recipe.id}",

@@ -44,6 +44,10 @@ class SettingsDataStore(private val context: Context) {
      */
     val homeCardsConfig: Flow<String> = context.dataStore.data.map { it[homeCardsKey] ?: "" }
 
+    suspend fun updateHomeCardsConfig(update: (String) -> String) {
+        context.dataStore.edit { it[homeCardsKey] = update(it[homeCardsKey] ?: "") }
+    }
+
     suspend fun setHomeCardsConfig(value: String) {
         context.dataStore.edit { it[homeCardsKey] = value }
     }

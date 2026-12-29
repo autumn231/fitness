@@ -35,7 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import com.fitness.app.ui.theme.BrandInk
 import com.fitness.app.ui.theme.Orange
 import com.fitness.app.ui.theme.Coral
 import androidx.compose.ui.text.font.FontWeight
@@ -101,8 +100,8 @@ fun CalorieSummaryCard(
     val progress = if (tdee > 0) (intake / tdee).toFloat().coerceIn(0f, 1f) else 0f
     val tip = when {
         gap == null -> if (historical) "历史目标未知" else "未设置每日目标"
-        gap >= 0 -> "已记录摄入低于目标 ${gap.toInt()} kcal"
-        else -> "已记录摄入高于目标 ${(-gap).toInt()} kcal"
+        gap >= 0 -> "已记录摄入低于目标 ${gap.kcal()}"
+        else -> "已记录摄入高于目标 ${(-gap).kcal()}"
     }
 
     Box(
@@ -110,42 +109,36 @@ fun CalorieSummaryCard(
             .fillMaxWidth()
             .padding(16.dp)
             .clip(CardShape)
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        Orange, Coral
-                    )
-                )
-            )
+            .background(MaterialTheme.colorScheme.surface)
     ) {
         Icon(
             imageVector = Icons.Outlined.LocalDining,
             contentDescription = null,
-            tint = Color.White.copy(alpha = 0.12f),
+            tint = MaterialTheme.colorScheme.surfaceVariant,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = 16.dp, end = 20.dp)
                 .size(110.dp)
         )
-        Column(modifier = Modifier.padding(20.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
             Text(
                 text = dateLabel,
                 style = MaterialTheme.typography.bodyMedium,
-                color = BrandInk
+                color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
-                    text = "${intake.toInt()}",
+                    text = "${intake.display()}",
                     style = MaterialTheme.typography.displayMedium,
                     fontWeight = FontWeight.Bold,
-                    color = BrandInk
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
                     text = "/ ${if (tdee > 0) tdee else "?"} kcal",
                     style = MaterialTheme.typography.titleMedium,
-                    color = BrandInk,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(bottom = 6.dp)
                 )
             }
@@ -156,28 +149,28 @@ fun CalorieSummaryCard(
                     .fillMaxWidth()
                     .height(6.dp)
                     .clip(CircleShape),
-                color = BrandInk,
-                trackColor = Color.White.copy(alpha = 0.25f),
+                color = MaterialTheme.colorScheme.onSurface,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
             )
             Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                MetricColumn(label = "余额", value = gap?.toInt()?.toString() ?: "—")
-                MetricColumn(label = "蛋白质", value = "${protein.toInt()}g")
-                MetricColumn(label = "碳水", value = "${carbs.toInt()}g")
-                MetricColumn(label = "脂肪", value = "${fat.toInt()}g")
+                MetricColumn(label = "余额", value = gap?.display() ?: "—")
+                MetricColumn(label = "蛋白质", value = "${protein.grams()}")
+                MetricColumn(label = "碳水", value = "${carbs.grams()}")
+                MetricColumn(label = "脂肪", value = "${fat.grams()}")
             }
             Spacer(Modifier.height(12.dp))
             Surface(
                 shape = ChipShape,
-                color = Color.White.copy(alpha = 0.18f)
+                color = MaterialTheme.colorScheme.surfaceVariant
             ) {
                 Text(
                     text = "$tip · 训练估算 ${energy.workoutEstimate} kcal",
                     style = MaterialTheme.typography.bodySmall,
-                    color = BrandInk,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
             }
@@ -196,12 +189,12 @@ private fun MetricColumn(label: String, value: String) {
             text = value,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
-            color = BrandInk
+            color = MaterialTheme.colorScheme.onSurface
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = BrandInk
+            color = MaterialTheme.colorScheme.onSurface
         )
     }
 }
@@ -257,7 +250,7 @@ fun FoodCard(
         )
     ) {
         Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -285,7 +278,7 @@ fun FoodCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "${food.subcategory} · ${food.energy.toInt()} kcal / 100g",
+                    text = "${food.subcategory} · ${food.energy.kcal()} / 100 g",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -295,17 +288,17 @@ fun FoodCard(
             Spacer(Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = "P ${food.protein.toInt()}",
+                    text = "P ${food.protein.display()}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "C ${food.carbs.toInt()}",
+                    text = "C ${food.carbs.display()}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "F ${food.fat.toInt()}",
+                    text = "F ${food.fat.display()}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -335,7 +328,7 @@ fun FoodLogRow(
         )
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -349,7 +342,7 @@ fun FoodLogRow(
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = if (log.kind == FoodEntryKind.CatalogFood)
-                        "${log.amountGram.toInt()}g · 蛋白 ${log.protein.toInt()}g / 碳水 ${log.carbs.toInt()}g / 脂肪 ${log.fat.toInt()}g"
+                        "${log.amountGram.grams()} · 蛋白 ${log.protein.grams()} / 碳水 ${log.carbs.grams()} / 脂肪 ${log.fat.grams()}"
                     else "仅热量 · 蛋白／碳水／脂肪未记录",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -357,7 +350,7 @@ fun FoodLogRow(
             }
             Spacer(Modifier.width(8.dp))
             Text(
-                text = "${log.energy.toInt()} kcal",
+                text = "${log.energy.kcal()}",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary

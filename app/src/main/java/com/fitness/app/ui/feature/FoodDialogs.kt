@@ -1,5 +1,8 @@
 package com.fitness.app.ui.feature
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import com.fitness.app.data.ExerciseRepository
@@ -48,8 +51,7 @@ fun AddFoodDialog(
 ) {
     var text by remember(food.id) {
         mutableStateOf(
-            if (initialGrams % 1.0 == 0.0) initialGrams.toInt().toString()
-            else initialGrams.toString()
+            initialGrams.inputText()
         )
     }
     val grams = RecordingNumber.grams(text) ?: 0.0
@@ -58,9 +60,9 @@ fun AddFoodDialog(
         onDismissRequest = onDismiss,
         title = { Text(food.name) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    text = "每 100g：${food.energy.toInt()} kcal · 蛋白 ${food.protein.toInt()}g · 碳水 ${food.carbs.toInt()}g · 脂肪 ${food.fat.toInt()}g",
+                    text = "每 100 g：${food.energy.kcal()} · 蛋白 ${food.protein.grams()} · 碳水 ${food.carbs.grams()} · 脂肪 ${food.fat.grams()}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -74,7 +76,7 @@ fun AddFoodDialog(
                     label = { Text("可食部重量（g）") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(12.dp))
@@ -82,10 +84,10 @@ fun AddFoodDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    PreviewMetric("能量", "${(food.energy * f).toInt()} kcal")
-                    PreviewMetric("蛋白", "${(food.protein * f).toInt()} g")
-                    PreviewMetric("碳水", "${(food.carbs * f).toInt()} g")
-                    PreviewMetric("脂肪", "${(food.fat * f).toInt()} g")
+                    PreviewMetric("能量", "${(food.energy * f).kcal()}")
+                    PreviewMetric("蛋白", "${(food.protein * f).grams()}")
+                    PreviewMetric("碳水", "${(food.carbs * f).grams()}")
+                    PreviewMetric("脂肪", "${(food.fat * f).grams()}")
                 }
             }
         },
@@ -126,8 +128,7 @@ fun EditGramsDialog(
 ) {
     var text by remember(log.id) {
         mutableStateOf(
-            if (log.amountGram % 1.0 == 0.0) log.amountGram.toInt().toString()
-            else log.amountGram.toString()
+            log.amountGram.inputText()
         )
     }
     val grams = RecordingNumber.grams(text) ?: 0.0
@@ -135,9 +136,9 @@ fun EditGramsDialog(
         onDismissRequest = onDismiss,
         title = { Text(log.foodName) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    text = "当前 ${log.amountGram.toInt()}g · ${log.energy.toInt()} kcal",
+                    text = "当前 ${log.amountGram.grams()} · ${log.energy.kcal()}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -151,12 +152,12 @@ fun EditGramsDialog(
                     label = { Text("可食部重量（g）") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (grams > 0 && log.amountGram > 0) {
                     val ratio = grams / log.amountGram
-                    Text("预计 ${(log.energy * ratio).toInt()} kcal · 蛋白 ${(log.protein * ratio).toInt()}g · 碳水 ${(log.carbs * ratio).toInt()}g · 脂肪 ${(log.fat * ratio).toInt()}g")
+                    Text("预计 ${(log.energy * ratio).kcal()} · 蛋白 ${(log.protein * ratio).grams()} · 碳水 ${(log.carbs * ratio).grams()} · 脂肪 ${(log.fat * ratio).grams()}")
                 }
             }
         },
@@ -187,7 +188,7 @@ fun QuickAddDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) "快速添加 · $meal" else "编辑仅热量记录") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     text = "仅记录热量，蛋白质、碳水和脂肪均未记录。",
                     style = MaterialTheme.typography.bodySmall,
@@ -202,7 +203,7 @@ fun QuickAddDialog(
                     label = { Text("热量 (kcal)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(10.dp))
@@ -211,7 +212,7 @@ fun QuickAddDialog(
                     onValueChange = { name = it.take(20) },
                     label = { Text("名称（可选，如：食堂套餐）") },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -241,7 +242,7 @@ fun SaveMealTemplateDialog(
         onDismissRequest = onDismiss,
         title = { Text("存为常用餐") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     text = "把这一餐的 $itemCount 样食物存成模板，下次在添加页一键整餐带入。",
                     style = MaterialTheme.typography.bodySmall,
@@ -253,7 +254,7 @@ fun SaveMealTemplateDialog(
                     onValueChange = { name = it.take(20) },
                     label = { Text("模板名称") },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
