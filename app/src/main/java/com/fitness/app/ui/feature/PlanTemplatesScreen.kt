@@ -100,7 +100,7 @@ private fun TemplateCard(template: PlanTemplate, onClick: () -> Unit) {
             .fillMaxWidth()
             .clickable(onClick = onClick),
         shape = CardShape,
-        color = MaterialTheme.colorScheme.surface,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
@@ -239,7 +239,7 @@ fun PlanTemplateDetailScreen(
                                 .fillMaxWidth()
                                 .clickable { onOpenExercise(ti.exerciseId) },
                             shape = CardShape,
-                            color = MaterialTheme.colorScheme.surface,
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
                             Row(

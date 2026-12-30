@@ -202,7 +202,7 @@ private fun PlanItemRow(
             .fillMaxWidth()
             .clickable(onClick = onClick),
         shape = CardShape,
-        color = MaterialTheme.colorScheme.surface,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = androidx.compose.foundation.BorderStroke(
             1.dp,
             MaterialTheme.colorScheme.outlineVariant

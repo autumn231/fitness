@@ -272,7 +272,7 @@ fun SelectedDateCard(
                             .weight(1f)
                             .clickable(onClick = onSetPlan).height(48.dp),
                         shape = CardShape,
-                        color = MaterialTheme.colorScheme.surface
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest
                     ) {
                         Text(
                             text = "更换计划",

@@ -125,6 +125,10 @@ class CorePagesTest {
             awaitNode(hasTestTag("theme_dark"))
             assertQuickRecordAboveDiary()
             render("08_home_dark.png", hasText("设置目标"))
+            tab("营养")
+            render("09_nutrition_dark.png", hasText("食谱"))
+            tab("训练")
+            render("10_training_dark.png", hasText("完成训练"))
         } finally {
             runBlocking {
                 repo.settings.setThemeMode(original)

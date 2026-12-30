@@ -19,6 +19,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -109,8 +112,8 @@ fun FitnessRootScreen(repo: ExerciseRepository) {
         bottomBar = {
             AnimatedVisibility(
                 visible = showBottomBar,
-                enter = slideInVertically(tween(220)) { it } + fadeIn(tween(220)),
-                exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(220))
+                enter = slideInVertically(tween(200)) { it } + fadeIn(tween(200)),
+                exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(200))
             ) {
                 ModernNavigationBar(
                     tabs = tabs,
@@ -410,7 +413,10 @@ private fun ModernNavigationBar(
     currentRoute: String?,
     onNavigate: (String) -> Unit
 ) {
-    NavigationBar {
+    NavigationBar(
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        tonalElevation = 0.dp
+    ) {
         tabs.forEach { tab ->
             val selected = currentRoute == tab.dest.route
             NavigationBarItem(
@@ -418,15 +424,20 @@ private fun ModernNavigationBar(
                 selected = selected,
                 onClick = { if (!selected) onNavigate(tab.dest.route) },
                 icon = {
-                    // 选中时图标轻微放大动画
                     Icon(
                         imageVector = if (selected) tab.selectedIcon else tab.icon,
-                        contentDescription = tab.label,
-                        modifier = Modifier.scale(if (selected) 1.1f else 1f)
+                        contentDescription = tab.label
                     )
                 },
-                label = { Text(tab.label) },
-                alwaysShowLabel = true
+                label = { Text(tab.label, style = MaterialTheme.typography.labelMedium) },
+                alwaysShowLabel = true,
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             )
         }
     }

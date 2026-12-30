@@ -135,7 +135,7 @@ fun ExerciseDetailScreen(
                 actions = {
                     Surface(
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.92f)
                     ) {
                         IconButton(onClick = {
                             scope.launch { repo.toggleFavorite(exerciseId) }
@@ -198,14 +198,17 @@ fun ExerciseDetailScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     shape = CardShape,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                     border = androidx.compose.foundation.BorderStroke(
                         1.dp,
                         MaterialTheme.colorScheme.outlineVariant
                     )
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         InfoRow(label = "部位", value = bodyPartZh(exercise.body_part))
                         InfoRow(label = "器械", value = equipmentZh(exercise.equipment))
                         InfoRow(label = "目标肌群", value = muscleZh(exercise.target))
@@ -300,7 +303,7 @@ private fun StepCard(index: Int, text: String, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = CardShape,
-        color = MaterialTheme.colorScheme.surface,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = androidx.compose.foundation.BorderStroke(
             1.dp,
             MaterialTheme.colorScheme.outlineVariant
@@ -354,7 +357,7 @@ private fun ExerciseMedia(jpg: String, webp: String, name: String) {
 
     Column {
         BoxWithConstraints(
-            Modifier.fillMaxWidth().aspectRatio(1.25f).background(MaterialTheme.colorScheme.surface)
+            Modifier.fillMaxWidth().aspectRatio(1.25f).background(MaterialTheme.colorScheme.surfaceContainerLowest)
                 .testTag("exercise_media"),
             contentAlignment = Alignment.Center
         ) {
@@ -418,7 +421,7 @@ private fun ExerciseMedia(jpg: String, webp: String, name: String) {
                     if (previewReady && (!playing || drawable != null)) Modifier.testTag("exercise_media_ready")
                     else Modifier
                 ))
-                TextButton(onClick = { playing = !playing }) {
+                androidx.compose.material3.FilledTonalButton(onClick = { playing = !playing }) {
                     Text(if (playing) "暂停演示" else if (drawable == null) "播放演示" else "继续演示")
                 }
             }

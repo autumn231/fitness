@@ -15,6 +15,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import com.fitness.app.ui.common.BorderedCard
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -147,16 +156,22 @@ fun TrainingScreen(
                 Surface(shadowElevation = 8.dp) {
                     Column(
                         modifier = Modifier
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         RestControls(vm)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { vm.setShowPicker(true) }, modifier = Modifier.weight(1f)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            OutlinedButton(
+                                onClick = { vm.setShowPicker(true) },
+                                modifier = Modifier.weight(1f).heightIn(min = 52.dp)
+                            ) {
                                 Text("添加动作")
                             }
-                            Button(onClick = vm::finish, modifier = Modifier.weight(1f)) {
-                                Text("完成训练")
+                            Button(
+                                onClick = vm::finish,
+                                modifier = Modifier.weight(1.4f).heightIn(min = 52.dp)
+                            ) {
+                                Text("完成训练", fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -169,7 +184,7 @@ fun TrainingScreen(
                 .fillMaxSize()
                 .padding(inner),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             if (session == null) {
                 // ---------- 未开始：选计划 + 开始 ----------
@@ -199,15 +214,15 @@ fun TrainingScreen(
                     }
                 }
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Button(
                             onClick = { vm.startFromPlan() },
                             enabled = !starting && currentPlan != null && currentPlan.items.isNotEmpty(),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
                         ) {
                             Icon(Icons.Filled.PlayArrow, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
-                            Text("按计划开始训练")
+                            Text("按计划开始训练", fontWeight = FontWeight.SemiBold)
                         }
                         OutlinedButton(
                             onClick = { vm.startFree() },
@@ -231,16 +246,40 @@ fun TrainingScreen(
                         text = "训练历史",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(top = 8.dp)
+                        modifier = Modifier.padding(top = 8.dp, start = 4.dp)
                     )
                 }
                 if (history.isEmpty()) {
                     item {
-                        Text(
-                            text = "还没有完成的训练。完成第一次训练后，这里会留下记录。",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        BorderedCard {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp, vertical = 40.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.History,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = "还没有完成的训练。完成第一次训练后，这里会留下记录。",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                )
+                            }
+                        }
                     }
                 } else {
                     items(history, key = { it.id }) { s ->
@@ -396,11 +435,20 @@ private fun RestControls(vm: TrainingViewModel) {
     val restTotal by vm.restTotal.collectAsStateWithLifecycle()
     val restRemaining by vm.restRemaining.collectAsStateWithLifecycle()
     val restRunning by vm.restRunning.collectAsStateWithLifecycle()
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = vm::toggleRest, modifier = Modifier.weight(1f)) {
-            Text(if (restRunning) "休息 ${restRemaining} 秒 · 跳过" else "休息 ${restTotal} 秒")
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = vm::toggleRest, modifier = Modifier.weight(1f)) {
+                Text(if (restRunning) "休息 ${restRemaining} 秒 · 跳过" else "休息 ${restTotal} 秒")
+            }
+            TextButton(onClick = { vm.extendRest(15) }) { Text("+15 秒") }
+            TextButton(onClick = { vm.extendRest(30) }) { Text("+30 秒") }
         }
-        TextButton(onClick = { vm.extendRest(15) }) { Text("+15 秒") }
-        TextButton(onClick = { vm.extendRest(30) }) { Text("+30 秒") }
     }
 }

@@ -1,42 +1,32 @@
 package com.fitness.app.ui.nav
 
 import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 
-private const val DURATION = 320
+private const val DURATION = 280
+private val enterEase = FastOutSlowInEasing
 
-/** 进入动画：从右侧滑入 + 淡入 + 轻微缩放 */
+// 子页切换：仅「水平位移 + 淡入淡出」，不做缩放（缩放会触发整页重绘缩放，且与位移叠加显得花哨）。
 fun AnimatedContentTransitionScope<*>.slideInHorizontally() =
-    slideIntoContainer(
-        AnimatedContentTransitionScope.SlideDirection.Start,
-        animationSpec = tween(DURATION)
-    ) + fadeIn(tween(DURATION)) + scaleIn(tween(DURATION), initialScale = 0.96f)
+    slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(DURATION, easing = enterEase)) { it / 4 } +
+        fadeIn(tween(DURATION, easing = enterEase))
 
-/** 退出动画：向左滑出 + 淡出 + 轻微缩放 */
 fun AnimatedContentTransitionScope<*>.slideOutHorizontally() =
-    slideOutOfContainer(
-        AnimatedContentTransitionScope.SlideDirection.Start,
-        animationSpec = tween(DURATION)
-    ) + fadeOut(tween(DURATION)) + scaleOut(tween(DURATION), targetScale = 0.96f)
+    slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(DURATION, easing = enterEase)) { it / 6 } +
+        fadeOut(tween(DURATION / 2))
 
-/** 返回进入动画：从左侧滑入 + 淡入 */
 fun AnimatedContentTransitionScope<*>.popSlideInHorizontally() =
-    slideIntoContainer(
-        AnimatedContentTransitionScope.SlideDirection.End,
-        animationSpec = tween(DURATION)
-    ) + fadeIn(tween(DURATION)) + scaleIn(tween(DURATION), initialScale = 0.96f)
+    slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(DURATION, easing = enterEase)) { it / 6 } +
+        fadeIn(tween(DURATION, easing = enterEase))
 
-/** 返回退出动画：向右滑出 + 淡出 */
 fun AnimatedContentTransitionScope<*>.popSlideOutHorizontally() =
-    slideOutOfContainer(
-        AnimatedContentTransitionScope.SlideDirection.End,
-        animationSpec = tween(DURATION)
-    ) + fadeOut(tween(DURATION)) + scaleOut(tween(DURATION), targetScale = 0.96f)
+    slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(DURATION, easing = enterEase)) { it / 4 } +
+        fadeOut(tween(DURATION / 2))
 
-/** Tab 间淡入淡出动画 */
-fun tabFadeIn() = fadeIn(tween(220))
-fun tabFadeOut() = fadeOut(tween(220))
+// Tab 间：淡出先于淡入（fade-through），两页不同时半透明叠加，底栏零抖动。
+fun tabFadeIn() = fadeIn(tween(180, delayMillis = 70, easing = LinearOutSlowInEasing))
+fun tabFadeOut() = fadeOut(tween(70))

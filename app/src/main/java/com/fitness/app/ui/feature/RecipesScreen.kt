@@ -163,7 +163,7 @@ private fun RecipeCard(repo: ExerciseRepository, recipe: Recipe, onClick: () -> 
             .fillMaxWidth()
             .clickable(onClick = onClick),
         shape = CardShape,
-        color = MaterialTheme.colorScheme.surface,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
@@ -327,7 +327,7 @@ fun RecipeDetailScreen(
                 item {
                     Surface(
                         shape = CardShape,
-                        color = MaterialTheme.colorScheme.surface,
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -396,7 +396,7 @@ fun RecipeDetailScreen(
                     val food = repo.foodById(ing.foodId)
                     Surface(
                         shape = CardShape,
-                        color = MaterialTheme.colorScheme.surface,
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth()
                     ) {

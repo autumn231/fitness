@@ -139,7 +139,7 @@ fun PickerScreen(
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = CardShape,
-                            color = MaterialTheme.colorScheme.surface,
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
                             border = androidx.compose.foundation.BorderStroke(
                                 1.dp,
                                 if (alreadyAdded) MaterialTheme.colorScheme.primary
