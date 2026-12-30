@@ -104,98 +104,92 @@ fun CalorieSummaryCard(
         else -> "已记录摄入高于目标 ${(-gap).kcal()}"
     }
 
-    Box(
+    val sem = com.fitness.app.ui.theme.semanticColors
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(16.dp)
             .clip(CardShape)
-            .background(MaterialTheme.colorScheme.surface)
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+            .padding(20.dp)
     ) {
-        Icon(
-            imageVector = Icons.Outlined.LocalDining,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 16.dp, end = 20.dp)
-                .size(110.dp)
+        Text(
+            text = dateLabel,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Column(modifier = Modifier.padding(16.dp)) {
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.Bottom) {
             Text(
-                text = dateLabel,
-                style = MaterialTheme.typography.bodyMedium,
+                text = intake.display(),
+                style = MaterialTheme.typography.displayMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(
-                    text = "${intake.display()}",
-                    style = MaterialTheme.typography.displayMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "/ ${if (tdee > 0) tdee else "?"} kcal",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(bottom = 6.dp)
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(CircleShape),
-                color = MaterialTheme.colorScheme.onSurface,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "/ ${if (tdee > 0) tdee else "?"} kcal",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 8.dp)
             )
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                MetricColumn(label = "余额", value = gap?.display() ?: "—")
-                MetricColumn(label = "蛋白质", value = "${protein.grams()}")
-                MetricColumn(label = "碳水", value = "${carbs.grams()}")
-                MetricColumn(label = "脂肪", value = "${fat.grams()}")
-            }
-            Spacer(Modifier.height(12.dp))
-            Surface(
-                shape = ChipShape,
-                color = MaterialTheme.colorScheme.surfaceVariant
-            ) {
-                Text(
-                    text = "$tip · 训练估算 ${energy.workoutEstimate} kcal",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            FilledTonalButton(onClick = onSetTdee) {
-                Text(if (tdee > 0) "调整每日目标" else "设置每日目标")
-            }
+        }
+        Spacer(Modifier.height(12.dp))
+        LinearProgressIndicator(
+            progress = { progress },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(CircleShape),
+            color = if (gap != null && gap < 0) MaterialTheme.colorScheme.error else sem.kcal,
+            trackColor = sem.track,
+            gapSize = 0.dp,
+            drawStopIndicator = {}
+        )
+        Spacer(Modifier.height(20.dp))
+        Row(modifier = Modifier.fillMaxWidth()) {
+            MetricColumn(Modifier.weight(1f), label = "余额", value = gap?.display() ?: "—", dot = null)
+            MetricColumn(Modifier.weight(1f), label = "蛋白质", value = protein.grams(), dot = sem.protein)
+            MetricColumn(Modifier.weight(1f), label = "碳水", value = carbs.grams(), dot = sem.carbs)
+            MetricColumn(Modifier.weight(1f), label = "脂肪", value = fat.grams(), dot = sem.fat)
+        }
+        Spacer(Modifier.height(16.dp))
+        Surface(
+            shape = ChipShape,
+            color = MaterialTheme.colorScheme.surfaceVariant
+        ) {
+            Text(
+                text = "$tip · 训练估算 ${energy.workoutEstimate} kcal",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+        FilledTonalButton(onClick = onSetTdee) {
+            Text(if (tdee > 0) "调整每日目标" else "设置每日目标")
         }
     }
 }
 
 @Composable
-private fun MetricColumn(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+private fun MetricColumn(modifier: Modifier, label: String, value: String, dot: androidx.compose.ui.graphics.Color?) {
+    Column(modifier, horizontalAlignment = Alignment.Start) {
         Text(
             text = value,
             style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface
         )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurface
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (dot != null) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
@@ -204,11 +198,7 @@ fun CategoryPill(name: String, count: Int, onClick: () -> Unit) {
     Surface(
         modifier = Modifier.clickable(onClick = onClick),
         shape = CardShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant
-        )
+        color = MaterialTheme.colorScheme.surfaceContainerLowest
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
@@ -242,12 +232,8 @@ fun FoodCard(
             .fillMaxWidth()
             .clickable(onClick = onClick),
         shape = CardShape,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant
-        )
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
@@ -320,12 +306,8 @@ fun FoodLogRow(
             .fillMaxWidth()
             .clickable(onClick = onClick),
         shape = CardShape,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant
-        )
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),

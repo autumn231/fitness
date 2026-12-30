@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.FitnessCenter
+import androidx.compose.material.icons.outlined.MonitorWeight
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
@@ -86,7 +87,7 @@ fun ProfileScreen(
                     .fillMaxWidth()
                     .padding(16.dp)
                     .clip(CardShape)
-                    .background(MaterialTheme.colorScheme.surface)
+                    .background(MaterialTheme.colorScheme.surfaceContainerLowest)
                     .clickable { onNavigate(Destinations.ProfileEdit.route) }
             ) {
                 Row(
@@ -147,7 +148,7 @@ fun ProfileScreen(
                 StatCard(title = "计划", value = plansCount, modifier = Modifier.weight(1f))
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(24.dp))
 
             // 功能入口列表
             ProfileItem(
@@ -157,7 +158,7 @@ fun ProfileScreen(
                 onClick = { onNavigate(Destinations.ProfileEdit.route) }
             )
             ProfileItem(
-                icon = Icons.Outlined.FitnessCenter,
+                icon = Icons.Outlined.MonitorWeight,
                 title = "体重进度",
                 subtitle = latestWeight?.let { "最新 ${it.weightKg.kg()} · ${it.dateKey}" } ?: "还没有记录，点开记一条",
                 onClick = { onNavigate(Destinations.Weight.route) }
@@ -195,7 +196,7 @@ private fun StatCard(title: String, value: Int, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
         shape = CardShape,
-        color = MaterialTheme.colorScheme.surface,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = androidx.compose.foundation.BorderStroke(
             1.dp,
             MaterialTheme.colorScheme.outlineVariant
@@ -235,7 +236,7 @@ private fun ProfileItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+                .padding(horizontal = 20.dp, vertical = 18.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(

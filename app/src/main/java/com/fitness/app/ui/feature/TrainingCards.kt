@@ -144,12 +144,24 @@ fun TotalTimeCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 SessionClock(vm)
-                Text("已完成 $completed / $total $unitLabel", style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "已完成 $completed / $total $unitLabel",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
-            TextButton(onClick = onToggle) {
-                Text(if (vm.timerRunning.collectAsStateWithLifecycle().value) "暂停" else "继续")
+            // 辅助操作：次级灰色小字，不与主计时器抢视线
+            val auxColors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(onClick = onToggle, colors = auxColors) {
+                Text(
+                    if (vm.timerRunning.collectAsStateWithLifecycle().value) "暂停" else "继续",
+                    style = MaterialTheme.typography.labelLarge
+                )
             }
-            TextButton(onClick = onReset) { Text("同步") }
+            TextButton(onClick = onReset, colors = auxColors) {
+                Text("同步", style = MaterialTheme.typography.labelLarge)
+            }
         }
         if (total > 0) {
             Spacer(Modifier.height(12.dp))
@@ -162,7 +174,8 @@ fun TotalTimeCard(
 @Composable
 private fun SessionClock(vm: com.fitness.app.ui.viewmodel.TrainingViewModel) {
     Text(formatClock(vm.totalSeconds.collectAsStateWithLifecycle().value),
-        style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+        style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.primary)
 }
 
 /** 组间歇卡片：倒计时数字 + 进度条 + 预设时长按钮 */

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -70,7 +71,7 @@ fun BudgetCard(
                 budget <= 0 -> "已记录摄入"
                 remaining < 0 -> "超过目标"
                 else -> "剩余热量"
-            }, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            }, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (!historical) TextButton(onClick = onClick) {
                 Text(if (budget > 0) "调整目标" else "设置目标")
             }
@@ -79,22 +80,27 @@ fun BudgetCard(
             Text(
                 (if (budget > 0) kotlin.math.abs(remaining) else intake).display(),
                 style = MaterialTheme.typography.displayMedium,
-                color = MaterialTheme.colorScheme.primary
+                color = if (budget > 0 && remaining < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
             )
-            Text(" kcal", style = MaterialTheme.typography.titleMedium)
+            Text(" kcal", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp, top = 16.dp))
         }
         if (budget > 0) {
             Text("摄入 ${intake.display()} / $budget kcal", style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(8.dp))
             LinearProgressIndicator(
                 progress = { (intake / budget).toFloat().coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)
+                modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
+                color = com.fitness.app.ui.theme.semanticColors.kcal,
+                trackColor = com.fitness.app.ui.theme.semanticColors.track,
+                gapSize = 0.dp,
+                drawStopIndicator = {}
             )
             Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                MacroProgress("蛋白质", protein, budget * 0.25 / 4)
-                MacroProgress("碳水", carbs, budget * 0.50 / 4)
-                MacroProgress("脂肪", fat, budget * 0.25 / 9)
+                MacroProgress("蛋白质", protein, budget * 0.25 / 4, com.fitness.app.ui.theme.semanticColors.protein)
+                MacroProgress("碳水", carbs, budget * 0.50 / 4, com.fitness.app.ui.theme.semanticColors.carbs)
+                MacroProgress("脂肪", fat, budget * 0.25 / 9, com.fitness.app.ui.theme.semanticColors.fat)
             }
         } else if (historical) {
             Text("历史目标未知")
@@ -112,19 +118,22 @@ fun BudgetCard(
 }
 
 @Composable
-private fun MacroProgress(label: String, eaten: Double, target: Double) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+private fun MacroProgress(label: String, eaten: Double, target: Double, dot: androidx.compose.ui.graphics.Color) {
+    Column(horizontalAlignment = Alignment.Start) {
         Text(
             text = "${eaten.display()} / ${target.grams()}",
             style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface
         )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurface
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 

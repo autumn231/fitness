@@ -178,11 +178,11 @@ fun NutritionScreen(
                         .weight(1f)
                         .heightIn(min = 48.dp),
                     shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surface,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
                     border = BorderStroke(
-                        if (searchFocused) 2.dp else 1.dp,
+                        if (searchFocused) 2.dp else 0.dp,
                         if (searchFocused) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.outline
+                        else androidx.compose.ui.graphics.Color.Transparent
                     )
                 ) {
                     Row(

@@ -91,13 +91,9 @@ fun ExerciseCard(
             .clickable(onClick = onClick),
         shape = CardShape,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant
-        )
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
@@ -159,7 +155,7 @@ fun ModernChip(
         modifier = modifier
             .clip(ChipShape)
             .background(container)
-            .padding(horizontal = 8.dp, vertical = 3.dp)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         Text(
             text = text,
@@ -182,7 +178,7 @@ fun SectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = Spacing.page, vertical = 12.dp),
+            .padding(start = Spacing.page, end = Spacing.page, top = 16.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -254,7 +250,7 @@ fun EmptyState(
 }
 
 /**
- * 描边卡片：全应用统一的「surface 底色 + 1dp 描边 + CardShape」卡片外壳，
+ * 卡片外壳：全应用统一的「surfaceContainerLowest 底色 + CardShape」无线框卡片（靠 surface 阶梯分层，不画描边），
  * 原先在训练/今日/日历等页各写一份 Surface 样板，这里收口。
  */
 @Composable
@@ -267,11 +263,7 @@ fun BorderedCard(
     androidx.compose.material3.Surface(
         modifier = if (onClick != null) base.clickable(onClick = onClick) else base,
         shape = CardShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant
-        ),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
         content = content
     )
 }

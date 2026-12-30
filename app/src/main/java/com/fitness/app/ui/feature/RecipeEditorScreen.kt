@@ -313,7 +313,7 @@ private fun RecipeEditorForm(
             items(ingredients, key = { it.foodId }) { st ->
                 Surface(
                     shape = CardShape,
-                    color = MaterialTheme.colorScheme.surface,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth()
                 ) {

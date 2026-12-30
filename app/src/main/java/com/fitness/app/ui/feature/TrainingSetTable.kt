@@ -223,7 +223,8 @@ private fun SetRow(
             keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Next) }),
             isError = weightText.isNotBlank() && RecordingNumber.setValue(SetField.WEIGHT, weightText) == null,
             enabled = !set.done,
-            shape = MaterialTheme.shapes.small,
+            shape = MaterialTheme.shapes.medium,
+            textStyle = MaterialTheme.typography.titleMedium.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center),
             modifier = Modifier.weight(1f)
         )
         Spacer(Modifier.width(8.dp))
@@ -238,7 +239,8 @@ private fun SetRow(
             keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
             isError = repsText.isNotBlank() && RecordingNumber.setValue(metric, repsText) == null,
             enabled = !set.done && set.timerStartedAt == null,
-            shape = MaterialTheme.shapes.small,
+            shape = MaterialTheme.shapes.medium,
+            textStyle = MaterialTheme.typography.titleMedium.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center),
             modifier = Modifier.weight(1f)
         )
         IconButton(onClick = onToggleDone, modifier = Modifier.size(48.dp)) {
